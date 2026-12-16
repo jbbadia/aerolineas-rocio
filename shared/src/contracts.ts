@@ -254,8 +254,9 @@ export interface ProviderQuota {
   /** Búsquedas que quedan este mes (null = desconocido). */
   monthlyLeft: number | null;
   /** Búsquedas que quedan hoy según el límite diario de la app. */
-  dailyLeft: number;
-  dailyBudget: number;
+  /** null = sin límite diario (solo cuenta el cupo mensual). */
+  dailyLeft: number | null;
+  dailyBudget: number | null;
 }
 
 export interface ProvidersResponse {

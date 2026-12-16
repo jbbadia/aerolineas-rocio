@@ -344,21 +344,21 @@ function CostHint({ cost, quota }: { cost: number | null; quota: ProviderQuota |
   if (noQuota(quota)) {
     return (
       <p className="cost-hint cost-out">
-        Hoy no quedan búsquedas gratis: se mostrarán los últimos precios guardados. Para el precio actual usa Ryanair, Google Flights o Skyscanner.
+        {quota.monthlyLeft === 0 ? 'Este mes no quedan búsquedas gratis' : 'Hoy no quedan búsquedas gratis'}: se mostrarán los últimos precios guardados. Para el precio actual usa Ryanair, Google Flights o Skyscanner.
       </p>
     );
   }
   if (cost === 0) return <p className="cost-hint cost-free">Gratis: estas fechas ya se buscaron hace poco.</p>;
   return (
     <p className="cost-hint">
-      Gasta {cost} de tus {quota.dailyLeft} búsquedas gratis de hoy.
+      Gasta {cost} de tus {quota.dailyLeft ?? quota.monthlyLeft ?? '…'} búsquedas gratis {quota.dailyLeft != null ? 'de hoy' : 'de este mes'}.
     </p>
   );
 }
 
 function QuotaText({ q }: { q: ProviderQuota }) {
   const out = noQuota(q);
-  const parts = [q.monthlyLeft != null ? `${q.monthlyLeft} este mes` : null, `${q.dailyLeft}/${q.dailyBudget} hoy`].filter(Boolean);
+  const parts = [q.monthlyLeft != null ? `${q.monthlyLeft} este mes` : null, q.dailyLeft != null ? `${q.dailyLeft}/${q.dailyBudget} hoy` : null].filter(Boolean);
   return (
     <span
       className={`quota${out ? ' quota-out' : ''}`}

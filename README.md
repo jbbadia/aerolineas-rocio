@@ -46,7 +46,7 @@ Todas las claves van en `server/.env` y **nunca llegan al navegador**.
 | Variable | Para qué | Cómo conseguirla | Coste |
 |---|---|---|---|
 | `TRAVELPAYOUTS_TOKEN` (+ `TRAVELPAYOUTS_MARKER`) | **Calendario de precios** y ofertas orientativas con enlace a Aviasales | Alta en [travelpayouts.com](https://www.travelpayouts.com) → unirse al programa *Aviasales* → *Perfil → API token*. El *marker* es tu ID de afiliado. | Gratis |
-| `SERPAPI_KEY` | **Calendario y vuelos en vivo** de Google Flights (Ryanair, Vueling, Iberia/Air Nostrum, Air Europa…) | [serpapi.com](https://serpapi.com) → *Dashboard → API Key* | Plan Free: 250 búsquedas al mes, **sin tarjeta, nunca cobra**. Por defecto se limita a 8 al día para que dure todo el mes. El calendario gasta 2 (uno por sentido) y sirve para los próximos ~2 meses durante 12 h; cada "Ver vuelos" gasta 2, y repetir la misma búsqueda en 30 min es gratis. |
+| `SERPAPI_KEY` | **Calendario y vuelos en vivo** de Google Flights (Ryanair, Vueling, Iberia/Air Nostrum, Air Europa…) | [serpapi.com](https://serpapi.com) → *Dashboard → API Key* | Plan Free: 250 búsquedas al mes, **sin tarjeta, nunca cobra**. No hay límite diario: el único tope son las 250 del mes; al acabarse se muestran los precios guardados. El calendario gasta 2 (uno por sentido) y sirve para los próximos ~2 meses durante 12 h; cada "Ver vuelos" gasta 2, y repetir la misma búsqueda en 30 min es gratis. |
 | `DUFFEL_TOKEN` + `DUFFEL_ENABLED=true` | Opcional: vuelos en vivo NDC (Iberia, Vueling…; **sin Ryanair**) | [app.duffel.com](https://app.duffel.com) → *Developers → Access tokens* | Búsquedas gratis hasta cierta proporción respecto a las reservas. Pensado para vender billetes. |
 
 **Configuración recomendada:** las dos. En rutas cortas como VLC-IBZ Aviasales casi no tiene datos (3 precios en enero de 2027), así que el calendario sale sobre todo de Google Flights. Aviasales cubre los meses que Google no da.
@@ -79,7 +79,7 @@ Otras variables, todas con valores por defecto (en `server/.env.example`):
 
 - `PORT`
 - `DEMO_MODE`: `auto`, `on` u `off`
-- `SERPAPI_DAILY_BUDGET`: protege la cuota de SerpApi; 8 por defecto (≈ 250 al mes)
+- `SERPAPI_DAILY_BUDGET`: límite diario opcional. Vacío = sin límite diario; el único tope es el cupo mensual de SerpApi (250 en el plan gratis)
 - `SERPAPI_MAX_PER_LEG`: vuelos por sentido que se combinan; 8 por defecto
 - `RATE_LIMIT_PER_MINUTE`
 - `OFFERS_RATE_LIMIT_PER_MINUTE`

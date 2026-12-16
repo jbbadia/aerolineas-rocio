@@ -162,12 +162,14 @@ export class SerpApiProvider implements FlightProvider {
 
   /** Estado del cupo gratuito (para mostrarlo en la web). */
   quota() {
-    return { monthlyLeft: this.monthlyLeft, dailyLeft: this.remainingBudget(), dailyBudget: this.cfg.dailyBudget };
+    const daily = this.cfg.dailyBudget == null ? null : this.remainingBudget();
+    return { monthlyLeft: this.monthlyLeft, dailyLeft: daily, dailyBudget: this.cfg.dailyBudget };
   }
 
-  /** Búsquedas restantes hoy (ventana móvil de 24 h). */
+  /** Búsquedas restantes hoy (ventana móvil de 24 h). Infinity = sin límite diario. */
   remainingBudget(now = Date.now()): number {
     while (this.usage.length && this.usage[0] <= now - 86_400_000) this.usage.shift();
+    if (this.cfg.dailyBudget == null) return Infinity;
     return Math.max(0, this.cfg.dailyBudget - this.usage.length);
   }
 

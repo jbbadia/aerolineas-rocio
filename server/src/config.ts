@@ -18,7 +18,7 @@ export interface AppConfig {
   /** 'auto' = DEMO solo si no hay ningún proveedor real configurado. */
   demoMode: 'auto' | 'on' | 'off';
   travelpayouts: { token: string | null; marker: string | null; market: string };
-  serpapi: { key: string | null; maxPerLeg: number; hl: string; gl: string; dailyBudget: number };
+  serpapi: { key: string | null; maxPerLeg: number; hl: string; gl: string; dailyBudget: number | null };
   duffel: { token: string | null; enabled: boolean };
   ttl: { calendarMs: number; offersMs: number; emptyMs: number };
   providerTimeoutMs: number;
@@ -63,7 +63,9 @@ export function loadConfig(): AppConfig {
       gl: str('SERPAPI_GL') ?? 'es',
       // Búsquedas máximas por día (calendario de un mes = 2, "Ver vuelos" = 2). Protege la cuota mensual.
       // Por defecto ajustado al plan GRATUITO (250/mes ≈ 8/día).
-      dailyBudget: int('SERPAPI_DAILY_BUDGET', 8, 0, 100_000),
+      // SIN límite diario por defecto: el único tope es el cupo mensual real de SerpApi.
+      // Opcional: SERPAPI_DAILY_BUDGET=12 para repartir el cupo del mes.
+      dailyBudget: str('SERPAPI_DAILY_BUDGET') ? int('SERPAPI_DAILY_BUDGET', 0, 1, 100_000) || null : null,
     },
     duffel: {
       token: str('DUFFEL_TOKEN'),

@@ -349,6 +349,15 @@ describe('SerpApi (Google Flights)', () => {
       expect(new SerpApiProvider(tiny, 2000, { store }).quota().dailyLeft).toBe(0);
     });
 
+    it('sin límite diario (por defecto): solo cuenta el cupo mensual', async () => {
+      const free = new SerpApiProvider({ ...cfg, dailyBudget: null }, 2000, { store: new JsonStore(null) });
+      const m = oneWayMock();
+      restore = m.restore;
+      for (let i = 0; i < 6; i++) await free.searchOffers({ ...q, departDate: `2027-06-0${i + 1}` }, ctx);
+      expect(free.quota()).toMatchObject({ dailyLeft: null, dailyBudget: null });
+      expect(free.offerCost({ ...q, departDate: '2027-06-09' })).toBe(1);
+    });
+
     it('consulta del cupo mensual (account.json, gratis)', async () => {
       const m = mockFetch((url) => {
         expect(url.pathname).toBe('/account.json');
