@@ -1,4 +1,4 @@
-import type { Money } from '@rocio/shared';
+import type { FlightHint, Money } from '@rocio/shared';
 import { parseISODate } from '@rocio/shared';
 
 const moneyFmt = new Map<string, Intl.NumberFormat>();
@@ -60,4 +60,10 @@ export function relativeTime(iso: string): string {
   if (diff < 1) return 'ahora mismo';
   if (diff < 60) return `hace ${diff} min`;
   return `hace ${Math.round(diff / 60)} h`;
+}
+
+/** "Vueling VY3566 · 17:00" (solo lo que se sabe). */
+export function flightLabel(h: FlightHint | null | undefined): string | null {
+  if (!h) return null;
+  return [h.flightNumber ? `${h.airline} ${h.flightNumber}` : h.airline, h.departTime].filter(Boolean).join(' · ');
 }

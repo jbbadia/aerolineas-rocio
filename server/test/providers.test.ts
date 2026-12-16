@@ -352,6 +352,11 @@ describe('SerpApi (Google Flights)', () => {
       expect(p10.priceKind).toBe('cached');
       // Ofertas: ambos sentidos bajaron (50→14 y 30→13): se conoce el total de antes.
       expect(p10.wasPerPax).toBe(80);
+      // Aerolínea de cada parte: la del vuelo más barato ya buscado (coincide con el precio).
+      expect(p10.outboundFlight).toEqual({ airline: 'Ryanair', flightNumber: 'FR111', departTime: '10:00' });
+      expect(p10.inboundFlight).toEqual({ airline: 'Vueling', flightNumber: 'VY999', departTime: '20:00' });
+      // Día sin vuelos buscados: no se supone la aerolínea.
+      expect(pairs.find((p) => p.departDate === '2027-06-11')!.outboundFlight).toBeUndefined();
       expect(pairs.some((p) => p.departDate === '2027-06-11')).toBe(true); // no se pierden días
     });
 

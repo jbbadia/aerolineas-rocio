@@ -26,3 +26,26 @@ describe('Historial de precios (ofertas por bajada)', () => {
     expect(isDrop(100, 90)).toBe(true);
   });
 });
+
+import { flightHint } from '../src/providers/serpapi.ts';
+
+describe('Aerolínea de un precio', () => {
+  const list = [
+    {
+      price: 16,
+      flights: [
+        {
+          departure_airport: { id: 'IBZ', time: '2027-01-22 17:00' },
+          arrival_airport: { id: 'VLC', time: '2027-01-22 17:50' },
+          airline: 'Vueling',
+          flight_number: 'VY 3566',
+        },
+      ],
+    },
+  ];
+  it('solo si el vuelo más barato coincide con el precio mostrado', () => {
+    expect(flightHint(list, 16)).toEqual({ airline: 'Vueling', flightNumber: 'VY3566', departTime: '17:00' });
+    expect(flightHint(list, 19)).toBeUndefined();
+    expect(flightHint(undefined, 16)).toBeUndefined();
+  });
+});

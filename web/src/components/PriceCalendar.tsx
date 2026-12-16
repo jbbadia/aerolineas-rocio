@@ -1,5 +1,5 @@
 import type { CalendarResponse } from '@rocio/shared';
-import { monthTitle } from '../lib/format';
+import { flightLabel, monthTitle } from '../lib/format';
 import { cheapestBy, MonthCalendar } from './MonthCalendar';
 import { PriceCircle } from './PriceCircle';
 
@@ -50,6 +50,7 @@ export function PriceCalendar({ month, data, loading, error, selectedDate, onSel
             selected={date === selectedDate}
             highlighted={cheapest?.date === date}
             ariaLabel={`Salida el ${date}`}
+            note={d?.outboundFlight ? `ida: ${flightLabel(d.outboundFlight)}` : null}
             onClick={() => onSelect(date)}
           />
         );

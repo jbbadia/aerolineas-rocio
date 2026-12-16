@@ -1,5 +1,5 @@
 import type { Money, ReturnOption, ReturnsResponse } from '@rocio/shared';
-import { dateLong, money, monthTitle } from '../lib/format';
+import { dateLong, flightLabel, money, monthTitle } from '../lib/format';
 import { cheapestBy, MonthCalendar } from './MonthCalendar';
 import { PriceCircle } from './PriceCircle';
 
@@ -89,6 +89,7 @@ export function ReturnCalendar({ month, departDate, departPrice, data, loading, 
             highlighted={cheapest?.returnDate === date}
             disabled={date < departDate}
             ariaLabel={`Vuelta el ${date}${o ? `, ${o.nights} noches` : ''}`}
+            note={o?.inboundFlight ? `vuelta: ${flightLabel(o.inboundFlight)}` : null}
             onClick={() => onSelect(date)}
           />
         );

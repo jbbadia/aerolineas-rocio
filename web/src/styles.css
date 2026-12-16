@@ -1251,3 +1251,15 @@ code {
 .insights .ins-high strong:last-of-type {
   color: var(--t4);
 }
+
+/* Aerolínea de cada parte del precio en el resumen */
+.flight-note {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--brand);
+}
+.flight-note.muted {
+  font-weight: 400;
+  color: var(--muted);
+}

@@ -1,4 +1,4 @@
-import type { CabinClass, Money, OffersQuery, PriceKind, ProviderQuota, RoundTripOffer } from '@rocio/shared';
+import type { CabinClass, FlightHint, Money, OffersQuery, PriceKind, ProviderQuota, RoundTripOffer } from '@rocio/shared';
 
 /**
  * Petición de "pares de fechas": precios de ida y vuelta para salidas dentro
@@ -30,6 +30,9 @@ export interface DatePairQuote {
   inboundPerPax?: number;
   /** Si el precio ha bajado hace poco: el que se vio antes (por persona). */
   wasPerPax?: number;
+  /** Aerolínea y vuelo de cada sentido, si una búsqueda de vuelos ya lo confirmó. */
+  outboundFlight?: FlightHint;
+  inboundFlight?: FlightHint;
   /** Si el precio es uno GUARDADO (la fuente no respondía), cuándo se obtuvo (ISO). */
   savedAt?: string;
 }

@@ -1,4 +1,4 @@
-import type { CabinClass, OffersQuery, PriceInsight, RoundTripOffer, Segment } from '@rocio/shared';
+import type { CabinClass, FlightHint, OffersQuery, PriceInsight, RoundTripOffer, Segment } from '@rocio/shared';
 import { addDays, todayISO } from '@rocio/shared';
 import type { AppConfig } from '../config.ts';
 import { airlineName } from '../data/airlines.ts';
@@ -335,6 +335,8 @@ export class SerpApiProvider implements FlightProvider {
         const savedAts = [o.savedAt.get(d), i.savedAt.get(r)].filter((x): x is number => x != null);
         // Bajada: el total que se vio antes (con el precio anterior de la parte que bajó).
         const was = o.was.has(d) || i.was.has(r) ? (o.was.get(d) ?? out) + (i.was.get(r) ?? back) : undefined;
+        const outFlight = this.savedFlight(req.origin, req.destination, d, out, req);
+        const inFlight = this.savedFlight(req.destination, req.origin, r, back, req);
         pairs.push({
           departDate: d,
           returnDate: r,
@@ -344,6 +346,8 @@ export class SerpApiProvider implements FlightProvider {
           outboundPerPax: out,
           inboundPerPax: back,
           ...(was != null ? { wasPerPax: Math.round(was * 100) / 100 } : {}),
+          ...(outFlight ? { outboundFlight: outFlight } : {}),
+          ...(inFlight ? { inboundFlight: inFlight } : {}),
           ...(savedAts.length ? { savedAt: new Date(Math.min(...savedAts)).toISOString() } : {}),
         });
       }
@@ -390,6 +394,12 @@ export class SerpApiProvider implements FlightProvider {
 
   private legKey(from: string, to: string, date: string, q: Pick<OffersQuery, 'cabin' | 'currency'>) {
     return `serp:leg:${from}-${to}-${q.cabin}-${q.currency}-${date}`;
+  }
+
+  /** Vuelo del precio de un día si ya se buscaron sus vuelos y el más barato coincide (sin gastar búsquedas). */
+  private savedFlight(from: string, to: string, date: string, price: number, q: Pick<OffersQuery, 'cabin' | 'currency'>) {
+    const saved = this.store?.get<{ list: SerpItinerary[] }>(this.legKey(from, to, date, q));
+    return flightHint(saved?.value?.list, price);
   }
 
   /** ¿Hay un tramo guardado lo bastante reciente como para no volver a pagarlo? */
@@ -533,6 +543,23 @@ export function parseInsight(p: SerpResponse['price_insights']): LegResult['insi
   if (level !== 'low' && level !== 'typical' && level !== 'high') return null;
   const ok = Array.isArray(range) && range.length === 2 && range.every((x) => typeof x === 'number' && x > 0);
   return { level, typicalLow: ok ? range[0] : null, typicalHigh: ok ? range[1] : null };
+}
+
+/**
+ * Aerolínea del precio de un día: el vuelo más barato de una búsqueda de vuelos
+ * guardada, SOLO si su precio coincide con el mostrado (si no, no se sabe).
+ */
+export function flightHint(list: SerpItinerary[] | undefined, price: number): FlightHint | undefined {
+  const it = list?.[0];
+  if (!it?.flights?.length || typeof it.price !== 'number' || Math.round(it.price) !== Math.round(price)) return undefined;
+  const segs = it.flights.map(toSegment);
+  const airline = unique(segs.map((s) => s.carrierName)).join(' + ');
+  const t = segs[0].departAt;
+  return {
+    airline,
+    flightNumber: segs.length === 1 ? segs[0].flightNumber : null,
+    departTime: t && t.length >= 16 ? t.slice(11, 16) : null,
+  };
 }
 
 /** Añade a una oferta la valoración de Google de cada sentido (si la hay). */

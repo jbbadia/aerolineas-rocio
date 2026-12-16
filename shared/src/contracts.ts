@@ -191,9 +191,23 @@ export interface CalendarDay {
   outbound?: Money | null;
   /** Si ha BAJADO hace poco: el total que se vio antes (más alto). Solo con datos vistos de verdad. */
   was?: Money | null;
+  /** Aerolínea y vuelo del precio de la ida, si se sabe. */
+  outboundFlight?: FlightHint | null;
 }
 
 export type PriceTier = 0 | 1 | 2 | 3 | 4;
+
+/**
+ * Vuelo que corresponde a un precio por sentido, cuando se sabe DE VERDAD: es el
+ * más barato de una búsqueda de vuelos de Google ya hecha para ese día y coincide
+ * con el precio mostrado. Si no se sabe, no se envía (no se supone la aerolínea).
+ */
+export interface FlightHint {
+  airline: string;
+  flightNumber: string | null;
+  /** Hora local de salida "HH:MM". */
+  departTime: string | null;
+}
 
 export interface ReturnOption {
   returnDate: string;
@@ -205,6 +219,9 @@ export interface ReturnOption {
   inbound?: Money | null;
   /** Si ha bajado hace poco: el total que se vio antes (más alto). */
   was?: Money | null;
+  /** Aerolínea y vuelo de cada parte del precio, si se sabe. */
+  outboundFlight?: FlightHint | null;
+  inboundFlight?: FlightHint | null;
   priceKind: PriceKind | null;
   provider: string | null;
   tier: PriceTier | null;

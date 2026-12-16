@@ -1,7 +1,7 @@
 import type { OffersQuery, RoundTripOffer } from '@rocio/shared';
 import { addDays } from '@rocio/shared';
 import { recentDrop } from '../../../server/src/lib/priceHistory.ts';
-import { SerpApiProvider, withInsights } from '../../../server/src/providers/serpapi.ts';
+import { flightHint, SerpApiProvider, withInsights } from '../../../server/src/providers/serpapi.ts';
 import type { DatePairQuote, DatePairRequest, FlightProvider } from '../../../server/src/providers/types.ts';
 import { ProviderError } from '../../../server/src/providers/types.ts';
 import type { Snapshot } from '../../../server/src/snapshot/format.ts';
@@ -58,6 +58,8 @@ export class SnapshotProvider implements FlightProvider {
             outboundPerPax: o,
             inboundPerPax: b[0],
             ...(was != null ? { wasPerPax: Math.round(was * 100) / 100 } : {}),
+            ...hint('outboundFlight', out.legs[d]?.list, o),
+            ...hint('inboundFlight', back.legs[r]?.list, b[0]),
             savedAt: new Date(Math.min(oAt, b[1])).toISOString(),
           });
         }
@@ -104,6 +106,11 @@ export class SnapshotProvider implements FlightProvider {
   legDays(origin: string, destination: string): string[] {
     return Object.keys(this.snap?.dirs[`${origin}-${destination}`]?.legs ?? {}).sort();
   }
+}
+
+function hint(key: 'outboundFlight' | 'inboundFlight', list: Parameters<typeof flightHint>[0], price: number) {
+  const h = flightHint(list, price);
+  return h ? { [key]: h } : {};
 }
 
 export function formatWhen(iso: string) {

@@ -1,6 +1,7 @@
 import { isDrop } from '../lib/priceHistory.ts';
 import type {
   CalendarDay,
+  FlightHint,
   CalendarQuery,
   CalendarResponse,
   OffersCostResponse,
@@ -49,6 +50,8 @@ interface PairBest {
   outboundPerPax?: number;
   inboundPerPax?: number;
   wasPerPax?: number;
+  outboundFlight?: FlightHint;
+  inboundFlight?: FlightHint;
 }
 
 export class SearchService {
@@ -106,6 +109,7 @@ export class SearchService {
         tier: tierFor(amount, thresholds),
         outbound: legMoney(b.outboundPerPax, q.adults, q.currency),
         was: dropMoney(b, q.adults, q.currency),
+        outboundFlight: b.outboundFlight ?? null,
       };
     });
 
@@ -157,6 +161,8 @@ export class SearchService {
         outbound: legMoney(b?.outboundPerPax, q.adults, q.currency),
         inbound: legMoney(b?.inboundPerPax, q.adults, q.currency),
         was: b ? dropMoney(b, q.adults, q.currency) : null,
+        outboundFlight: b?.outboundFlight ?? null,
+        inboundFlight: b?.inboundFlight ?? null,
       };
     });
     return { query: q, options, thresholds, ...this.meta(sources, warnings) };
@@ -283,6 +289,8 @@ export class SearchService {
             outboundPerPax: qt.outboundPerPax,
             inboundPerPax: qt.inboundPerPax,
             wasPerPax: qt.wasPerPax,
+            outboundFlight: qt.outboundFlight,
+            inboundFlight: qt.inboundFlight,
           });
         }
       }

@@ -1,4 +1,4 @@
-import type { CabinClass, ProviderQuota, ProvidersResponse } from '@rocio/shared';
+import type { CabinClass, FlightHint, Leg, OffersResponse, ProviderQuota, ProvidersResponse, ReturnOption } from '@rocio/shared';
 import { FlexMode as FlexModeSchema, todayISO } from '@rocio/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DealsPanel } from './components/DealsPanel';
@@ -9,7 +9,7 @@ import { ReturnCalendar } from './components/ReturnCalendar';
 import { SearchBar } from './components/SearchBar';
 import { Sources } from './components/Sources';
 import { api, STATIC_SITE, type SearchParams } from './lib/api';
-import { addMonths, dateLong, money, nightsLabel } from './lib/format';
+import { addMonths, dateLong, flightLabel, money, nightsLabel } from './lib/format';
 import { externalSearches, monthSearches } from './lib/links';
 import { useAsync } from './lib/useAsync';
 
@@ -112,6 +112,7 @@ export default function App() {
 
   // Solo datos de la consulta actual: nunca el precio de otra ida mientras carga la nueva.
   const selectedReturn = returns.current?.options.find((o) => o.returnDate === ret) ?? null;
+  const legFlights = summaryFlights(selectedReturn, showFlights ? offers.current : null);
   // Precio de la ida (igual para todas las vueltas cuando son dos billetes solo ida).
   const departPrice =
     returns.current?.options.find((o) => o.outbound)?.outbound ?? calendar.current?.days.find((d) => d.date === depart)?.outbound ?? null;
@@ -253,11 +254,17 @@ export default function App() {
                     {selectedReturn?.outbound && selectedReturn.inbound && (
                       <dl className="summary-breakdown">
                         <div>
-                          <dt>Ida</dt>
+                          <dt>
+                            Ida
+                            <FlightNote hint={legFlights.outbound} />
+                          </dt>
                           <dd>{money(selectedReturn.outbound)}</dd>
                         </div>
                         <div>
-                          <dt>+ Vuelta</dt>
+                          <dt>
+                            + Vuelta
+                            <FlightNote hint={legFlights.inbound} />
+                          </dt>
                           <dd>{money(selectedReturn.inbound)}</dd>
                         </div>
                       </dl>
@@ -408,4 +415,43 @@ function StaticBanner({ data }: { data: ProvidersResponse | null }) {
       )}
     </div>
   );
+}
+
+/** Aerolínea y vuelo de una parte del precio, o aviso de que aún no se sabe. */
+function FlightNote({ hint }: { hint: FlightHint | null }) {
+  return hint ? (
+    <span className="flight-note">{flightLabel(hint)}</span>
+  ) : (
+    <span className="flight-note muted" title="Google solo dice la aerolínea al buscar los vuelos de ese día">
+      aerolínea: pulsa «Ver vuelos»
+    </span>
+  );
+}
+
+/**
+ * Vuelos del desglose del resumen: los que confirma el servidor (búsquedas de
+ * vuelos ya hechas) o, si no, los de la combinación más barata de «Ver vuelos»
+ * cuando su precio coincide con el total mostrado.
+ */
+function summaryFlights(o: ReturnOption | null, offers: OffersResponse | null): { outbound: FlightHint | null; inbound: FlightHint | null } {
+  let outbound = o?.outboundFlight ?? null;
+  let inbound = o?.inboundFlight ?? null;
+  if (o?.price && (!outbound || !inbound) && offers?.offers.length) {
+    const cheapest = offers.offers.reduce((a, b) => (b.price.amount < a.price.amount ? b : a));
+    if (Math.round(cheapest.price.amount) === Math.round(o.price.amount)) {
+      outbound ??= legHint(cheapest.outbound);
+      inbound ??= legHint(cheapest.inbound);
+    }
+  }
+  return { outbound, inbound };
+}
+
+function legHint(l: Leg): FlightHint | null {
+  if (!l.segments.length) return null;
+  const airline = [...new Set(l.segments.map((s) => s.carrierName))].join(' + ');
+  return {
+    airline,
+    flightNumber: l.segments.length === 1 ? l.segments[0].flightNumber : null,
+    departTime: l.departAt?.length >= 16 ? l.departAt.slice(11, 16) : null,
+  };
 }
