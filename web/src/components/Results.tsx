@@ -122,10 +122,7 @@ export function Results({ data, loading, error, onRetry }: Props) {
         <div className="offers">
           {loading && offers.length === 0 && [0, 1, 2].map((i) => <div key={i} className="card offer skeleton-card" aria-hidden />)}
           {!loading && offers.length === 0 && (
-            <div className="card state">
-              <p>No se han encontrado vuelos disponibles para estas fechas en las fuentes consultadas.</p>
-              <p className="muted small">No mostramos precios que no podamos verificar. Prueba con otras fechas.</p>
-            </div>
+            <EmptyState data={data} />
           )}
           {!loading && offers.length > 0 && filtered.length === 0 && (
             <div className="card state">
@@ -147,5 +144,45 @@ export function Results({ data, loading, error, onRetry }: Props) {
         </div>
       </div>
     </section>
+  );
+}
+
+/**
+ * Sin vuelos: se explica el MOTIVO real. No es lo mismo "no hay vuelos" que
+ * "hoy no quedan búsquedas gratis" o "Google no ha respondido".
+ */
+function EmptyState({ data }: { data: OffersResponse | null }) {
+  const errors = (data?.sources ?? []).filter((s) => !s.ok).map((s) => s.error ?? '');
+  const noQuota = errors.some((e) => /no quedan búsquedas|Cupo mensual/i.test(e));
+  const googleFlaky = errors.some((e) => /no devolvió/i.test(e));
+  if (noQuota) {
+    return (
+      <div className="card state">
+        <p>
+          <strong>Hoy no quedan búsquedas gratis</strong> y estas fechas no se habían buscado antes, así que no hay vuelos guardados que
+          enseñar.
+        </p>
+        <p className="muted small">
+          Las búsquedas se renuevan en 24 h. Mientras, pulsa <strong>Ryanair</strong>, <strong>Google Flights</strong> o{' '}
+          <strong>Skyscanner</strong> (arriba, junto al total) para ver los vuelos y el precio actual de estas fechas.
+        </p>
+      </div>
+    );
+  }
+  if (googleFlaky) {
+    return (
+      <div className="card state">
+        <p>
+          <strong>Google Flights no ha respondido ahora</strong> (le pasa a veces aunque haya vuelos).
+        </p>
+        <p className="muted small">Prueba "Actualizar vuelos" en un minuto, o usa los botones de Ryanair, Google Flights o Skyscanner.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="card state">
+      <p>No se han encontrado vuelos disponibles para estas fechas en las fuentes consultadas.</p>
+      <p className="muted small">No mostramos precios que no podamos verificar. Prueba con otras fechas.</p>
+    </div>
   );
 }
