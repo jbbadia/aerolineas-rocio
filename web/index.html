@@ -8,7 +8,14 @@
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/icono.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#0b2e6b" />
+    <script>
+      // Tema antes de pintar (evita un destello claro en modo oscuro).
+      try {
+        var t = localStorage.getItem('rocio-theme');
+        if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
     <title>Aerolíneas Rocío · Vuelos ida y vuelta baratos</title>
   </head>
   <body>

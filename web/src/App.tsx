@@ -3,6 +3,7 @@ import { FlexMode as FlexModeSchema, todayISO } from '@rocio/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DealsPanel } from './components/DealsPanel';
 import { KindBadge } from './components/KindBadge';
+import { ThemeToggle } from './components/ThemeToggle';
 import { PriceCalendar } from './components/PriceCalendar';
 import { Results } from './components/Results';
 import { ReturnCalendar } from './components/ReturnCalendar';
@@ -140,7 +141,10 @@ export default function App() {
             <p className="muted small">Encuentra la ida y vuelta más barata</p>
           </div>
         </div>
-        <ProviderPills data={providers.data} quota={quota} />
+        <div className="topbar-right">
+          <ProviderPills data={providers.data} quota={quota} />
+          <ThemeToggle />
+        </div>
       </header>
 
       <main className="main">
