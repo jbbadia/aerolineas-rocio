@@ -20,7 +20,19 @@ export class ApiRequestError extends Error {
   }
 }
 
+/** Web pública (GitHub Pages): no hay backend; se responde en el navegador con la copia diaria. */
+export const STATIC_SITE = import.meta.env.VITE_STATIC === '1';
+
 async function get<T>(path: string, params: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<T> {
+  if (STATIC_SITE) {
+    const { staticGet } = await import('../static/staticServer.ts');
+    signal?.throwIfAborted();
+    try {
+      return (await staticGet(path, params)) as T;
+    } catch (e) {
+      throw new ApiRequestError((e as { status?: number }).status ?? 500, (e as Error).message);
+    }
+  }
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') qs.set(k, String(v));
   let res: Response;

@@ -264,6 +264,10 @@ export interface ProvidersResponse {
   demoMode: boolean;
   /** "Hoy" según el servidor (APP_TIMEZONE): la web usa el mismo día que el servidor. */
   today?: string;
+  /** Solo en la web pública (GitHub Pages): cuándo se generó la copia diaria de precios. */
+  snapshotAt?: string | null;
+  /** Rutas incluidas en la copia diaria (p. ej. ["VLC-IBZ"]). */
+  snapshotRoutes?: string[];
 }
 
 export interface Airport {

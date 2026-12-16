@@ -145,7 +145,7 @@ export class SerpApiProvider implements FlightProvider {
     return this.monthlyLeft;
   }
 
-  private quotaTimer: NodeJS.Timeout | null = null;
+  private quotaTimer: ReturnType<typeof setTimeout> | null = null;
   /** Tras una búsqueda, consulta el cupo real (SerpApi no cobra lo que sirve de su caché). */
   private scheduleQuotaSync() {
     if (!this.syncQuota || this.quotaTimer) return;
@@ -153,7 +153,7 @@ export class SerpApiProvider implements FlightProvider {
       this.quotaTimer = null;
       void this.refreshQuota();
     }, 3_000);
-    this.quotaTimer.unref?.();
+    (this.quotaTimer as { unref?: () => void }).unref?.();
   }
 
   private searchTimeoutMs() {
@@ -357,6 +357,20 @@ export class SerpApiProvider implements FlightProvider {
         savedAt: new Map([...saved].map(([d, v]) => [d, v.at])),
       };
     }
+  }
+
+  /**
+   * Precio solo ida por día de un sentido (ventana de ~59 días), en vivo o, si
+   * Google falla, el último guardado. Lo usa la copia diaria de la web pública.
+   */
+  async calendarDays(from: string, to: string, cabin: CabinClass, currency: string, ctx: ProviderContext) {
+    return this.windowOrSaved(from, to, cabin, currency, ctx);
+  }
+
+  /** Vuelos solo ida de un día (para la copia diaria de la web pública). */
+  async legFlights(from: string, to: string, date: string, cabin: CabinClass, currency: string, ctx: ProviderContext) {
+    const q = { origin: from, destination: to, departDate: date, returnDate: date, adults: 1, cabin, currency } as OffersQuery;
+    return this.legOrSaved(from, to, date, q, ctx);
   }
 
   private legKey(from: string, to: string, date: string, q: Pick<OffersQuery, 'cabin' | 'currency'>) {

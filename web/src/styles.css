@@ -1141,3 +1141,14 @@ code {
 .cost-out {
   color: #b45309;
 }
+
+/* Web pública: aviso de copia diaria */
+.static-banner {
+  margin: 0;
+  padding: 10px 16px;
+  font-size: 0.88rem;
+  text-align: center;
+  background: #eef4ff;
+  color: #0b2e6b;
+  border-bottom: 1px solid var(--line);
+}

@@ -92,6 +92,16 @@ Otras variables, todas con valores por defecto (en `server/.env.example`):
 - `ALLOWED_HOSTS`: nombres de host extra desde los que se puede usar la app, separados por comas (los `*.ts.net` de Tailscale ya se aceptan)
 - `DATA_FILE`: dónde se guardan los últimos precios; por defecto `server/data/precios-guardados.json`
 
+## Versión web (GitHub Pages)
+
+Hay una versión pública en **https://jbbadia.github.io/aerolineas-rocio/** que no necesita tener el ordenador encendido.
+
+- No tiene servidor: la publica el workflow [`pages.yml`](.github/workflows/pages.yml). Una vez al día (y al lanzarlo a mano desde *Actions*) genera una **copia de precios** (`data/snapshot.json`) con las claves guardadas como *secretos* del repositorio (`SERPAPI_KEY`, `TRAVELPAYOUTS_TOKEN`, `TRAVELPAYOUTS_MARKER`); las claves nunca llegan a la web.
+- Al subir cambios de código se reutiliza la copia ya publicada: no gasta cupo.
+- Los visitantes **no gastan búsquedas**: todos los precios salen de esa copia, llevan «≈» y la fecha en que se obtuvieron. Pueden haber cambiado; para el precio exacto están los botones de Ryanair, Google Flights y Skyscanner.
+- Solo incluye la ruta **VLC ⇄ IBZ** (variable `SNAPSHOT_ROUTES`) y vuelos concretos de los días más baratos (`SNAPSHOT_LEGS_PER_DIR`, 1 por sentido).
+- Gasto: 2 calendarios + 2 búsquedas de vuelos ≈ **4 búsquedas al día ≈ 120 al mes**, del mismo cupo mensual que la app local. Si quedan menos de `SNAPSHOT_MIN_QUOTA` (40), la copia no consulta SerpApi y conserva los últimos precios.
+
 ## Qué funciona de verdad y qué necesita credenciales
 
 | Funcionalidad | Estado |

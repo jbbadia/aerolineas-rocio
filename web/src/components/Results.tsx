@@ -155,6 +155,20 @@ function EmptyState({ data }: { data: OffersResponse | null }) {
   const errors = (data?.sources ?? []).filter((s) => !s.ok).map((s) => s.error ?? '');
   const noQuota = errors.some((e) => /no quedan búsquedas|Cupo mensual/i.test(e));
   const googleFlaky = errors.some((e) => /no devolvió/i.test(e));
+  const staticSite = errors.find((e) => /versión web/i.test(e));
+  if (staticSite) {
+    return (
+      <div className="card state">
+        <p>
+          <strong>En la versión web solo hay vuelos concretos de los días más baratos</strong> (se actualizan una vez al día).
+        </p>
+        <p className="muted small">
+          Para estas fechas pulsa <strong>Ryanair</strong>, <strong>Google Flights</strong> o <strong>Skyscanner</strong> (arriba, junto al
+          total): se abren con tus fechas y el precio actual.
+        </p>
+      </div>
+    );
+  }
   if (noQuota) {
     return (
       <div className="card state">

@@ -7,7 +7,7 @@ import { Results } from './components/Results';
 import { ReturnCalendar } from './components/ReturnCalendar';
 import { SearchBar } from './components/SearchBar';
 import { Sources } from './components/Sources';
-import { api, type SearchParams } from './lib/api';
+import { api, STATIC_SITE, type SearchParams } from './lib/api';
 import { addMonths, dateLong, money, nightsLabel } from './lib/format';
 import { externalSearches, monthSearches } from './lib/links';
 import { useAsync } from './lib/useAsync';
@@ -124,9 +124,10 @@ export default function App() {
           <code>server/.env</code> para ver precios reales.
         </div>
       )}
+      {STATIC_SITE && <StaticBanner data={providers.data} />}
       <header className="topbar">
         <div className="brand">
-          <img className="brand-img" src="/logo.jpg" alt="" width={720} height={480} />
+          <img className="brand-img" src={`${import.meta.env.BASE_URL}logo.jpg`} alt="" width={720} height={480} />
           <div>
             <h1 className="sr-only">Aerolíneas Rocío</h1>
             <p className="muted small">Encuentra la ida y vuelta más barata</p>
@@ -371,5 +372,30 @@ function QuotaText({ q }: { q: ProviderQuota }) {
       {' · '}
       {out ? 'sin cupo · precios guardados' : `quedan ${parts.join(' · ')}`}
     </span>
+  );
+}
+
+/** Aviso de la web pública: precios de la copia diaria, con su fecha. */
+function StaticBanner({ data }: { data: ProvidersResponse | null }) {
+  if (!data) return null;
+  const when = data.snapshotAt
+    ? new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }).format(
+        new Date(data.snapshotAt),
+      )
+    : null;
+  const routes = (data.snapshotRoutes ?? []).map((r) => r.replace('-', ' ⇄ ')).join(', ');
+  return (
+    <div className="static-banner" role="note">
+      {when ? (
+        <>
+          <strong>Versión web:</strong> precios de la actualización del <strong>{when}</strong> (se actualizan cada día)
+          {routes && <> para {routes}</>}. Pueden haber cambiado: para el precio exacto usa los botones de Ryanair, Google Flights o Skyscanner.
+        </>
+      ) : (
+        <>
+          <strong>Versión web:</strong> todavía no hay copia de precios. Usa los botones de Ryanair, Google Flights o Skyscanner.
+        </>
+      )}
+    </div>
   );
 }
