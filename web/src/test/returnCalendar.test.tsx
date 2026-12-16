@@ -84,3 +84,44 @@ describe('Calendario de vuelta', () => {
     expect(onChangeDepart).toHaveBeenCalled();
   });
 });
+
+describe('ReturnCalendar: de dónde sale el precio del calendario', () => {
+  it('explica que el total del paso 1 era con una vuelta concreta y permite elegirla', () => {
+    const onSelect = vi.fn();
+    const data = {
+      query: { origin: 'VLC', destination: 'IBZ', departDate: '2027-01-14', adults: 1, cabin: 'economy', currency: 'EUR', flex: 'custom' },
+      options: [opt('2027-01-15', 15, 16), opt('2027-01-17', 15, 13)],
+      thresholds: [],
+      sources: [],
+      warnings: [],
+      demo: false,
+      generatedAt: '',
+    } as unknown as ReturnsResponse;
+    render(
+      <ReturnCalendar
+        month="2027-01"
+        departDate="2027-01-14"
+        departPrice={eur(15)}
+        fromCalendar={{ total: eur(28), returnDate: '2027-01-17' }}
+        stay={{ min: 6, max: 7 }} // el ayudante opt() da 5 y 7 noches
+        data={data}
+        loading={false}
+        error={null}
+        selected={null}
+        canGoPrev={false}
+        canGoNext={false}
+        onPrev={() => {}}
+        onNext={() => {}}
+        onSelect={onSelect}
+        onChangeDepart={() => {}}
+        onRetry={() => {}}
+      />,
+    );
+    expect(screen.getByText(/del calendario eran el total volviendo el/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /3 noches/ }));
+    expect(onSelect).toHaveBeenCalledWith('2027-01-17');
+    // 5 noches queda fuera de la estancia 6–7: atenuado pero pulsable.
+    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-15/ })).toHaveClass('is-dim');
+    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-17/ })).not.toHaveClass('is-dim');
+  });
+});

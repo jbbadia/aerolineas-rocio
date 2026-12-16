@@ -1263,3 +1263,31 @@ code {
   font-weight: 400;
   color: var(--muted);
 }
+
+/* Paso 2: de dónde salía el precio del calendario */
+.return-step {
+  flex-wrap: wrap;
+}
+.return-origin {
+  flex-basis: 100%;
+  margin: 6px 0 0;
+  color: var(--text);
+}
+.linkish {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  color: var(--brand);
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* Vueltas fuera de la estancia elegida */
+.pc.is-dim {
+  opacity: 0.45;
+}
+.pc.is-dim:hover,
+.pc.is-dim.is-selected {
+  opacity: 1;
+}

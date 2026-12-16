@@ -116,6 +116,9 @@ export default function App() {
   // Precio de la ida (igual para todas las vueltas cuando son dos billetes solo ida).
   const departPrice =
     returns.current?.options.find((o) => o.outbound)?.outbound ?? calendar.current?.days.find((d) => d.date === depart)?.outbound ?? null;
+  // Lo que decía el círculo de la ida en el calendario (total más barato y con qué vuelta).
+  const departDay = calendar.current?.days.find((d) => d.date === depart);
+  const fromCalendar = departDay?.price && departDay.bestReturnDate ? { total: departDay.price, returnDate: departDay.bestReturnDate } : null;
   const demo = providers.data?.demoMode ?? calendar.current?.demo ?? false;
 
   return (
@@ -153,6 +156,8 @@ export default function App() {
                 month={month}
                 departDate={depart}
                 departPrice={departPrice}
+                fromCalendar={fromCalendar}
+                stay={calendar.current?.stay ?? null}
                 data={returns.current}
                 loading={returns.loading}
                 error={returns.error}

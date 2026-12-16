@@ -19,11 +19,13 @@ interface Props {
   ariaLabel: string;
   /** Texto extra para el título y la lectura (p. ej. la aerolínea). */
   note?: string | null;
+  /** Atenuado (p. ej. fuera de la estancia elegida); sigue siendo pulsable. */
+  dim?: boolean;
   onClick?: () => void;
 }
 
 /** Círculo de precio: el color depende del tramo dinámico (0 = verde oscuro … 4 = rojo, null = gris). */
-export function PriceCircle({ note, top, bottom, price, was, wasTotal, tier, priceKind, selected, highlighted, disabled, size = 'lg', ariaLabel, onClick }: Props) {
+export function PriceCircle({ dim, note, top, bottom, price, was, wasTotal, tier, priceKind, selected, highlighted, disabled, size = 'lg', ariaLabel, onClick }: Props) {
   const tierClass = tier == null ? 'tier-none' : `tier-${tier}`;
   // Precio guardado u orientativo (no es un precio en vivo de ahora mismo): se marca a la vista, no solo en el title.
   const approx = price != null && priceKind === 'cached';
@@ -34,7 +36,7 @@ export function PriceCircle({ note, top, bottom, price, was, wasTotal, tier, pri
   return (
     <button
       type="button"
-      className={`pc pc-${size} ${tierClass}${selected ? ' is-selected' : ''}${highlighted ? ' is-highlight' : ''}${approx ? ' is-approx' : ''}${dropped ? ' is-drop' : ''}`}
+      className={`pc pc-${size} ${tierClass}${selected ? ' is-selected' : ''}${highlighted ? ' is-highlight' : ''}${approx ? ' is-approx' : ''}${dropped ? ' is-drop' : ''}${dim ? ' is-dim' : ''}`}
       onClick={onClick}
       disabled={disabled || price == null}
       aria-pressed={selected}

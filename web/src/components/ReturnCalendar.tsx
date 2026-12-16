@@ -1,5 +1,5 @@
 import type { Money, ReturnOption, ReturnsResponse } from '@rocio/shared';
-import { dateLong, flightLabel, money, monthTitle } from '../lib/format';
+import { dateLong, flightLabel, money, monthTitle, nightsLabel } from '../lib/format';
 import { cheapestBy, MonthCalendar } from './MonthCalendar';
 import { PriceCircle } from './PriceCircle';
 
@@ -14,6 +14,13 @@ interface Props {
   departDate: string;
   /** Precio de la ida elegida (si la fuente da el desglose). */
   departPrice: Money | null;
+  /**
+   * Lo que mostraba el círculo de la ida en el paso 1: el total más barato y con qué
+   * vuelta, para que se entienda de dónde salía ese precio.
+   */
+  fromCalendar?: { total: Money; returnDate: string } | null;
+  /** Estancia elegida en el buscador: las vueltas fuera de ella se atenúan. */
+  stay?: { min: number; max: number } | null;
   data: ReturnsResponse | null;
   loading: boolean;
   error: string | null;
@@ -31,7 +38,7 @@ interface Props {
  * Paso 2: con la ida ya elegida, el calendario muestra el precio de la VUELTA
  * de cada día. Los colores los calcula el servidor sobre ese mismo precio.
  */
-export function ReturnCalendar({ month, departDate, departPrice, data, loading, error, selected, onSelect, onChangeDepart, ...nav }: Props) {
+export function ReturnCalendar({ month, departDate, departPrice, fromCalendar, stay, data, loading, error, selected, onSelect, onChangeDepart, ...nav }: Props) {
   const options = data?.query.departDate === departDate ? data.options : null;
   const byDate = new Map((options ?? []).map((o) => [o.returnDate, o]));
   const shown = (options ?? []).map(returnCirclePrice).filter((x) => x.price);
@@ -51,6 +58,15 @@ export function ReturnCalendar({ month, departDate, departPrice, data, loading, 
           <button type="button" className="btn btn-ghost btn-sm" onClick={onChangeDepart}>
             Cambiar ida
           </button>
+          {fromCalendar && (
+            <p className="return-origin small">
+              Los <strong>{money(fromCalendar.total)}</strong> del calendario eran el total volviendo el{' '}
+              <button type="button" className="linkish" onClick={() => onSelect(fromCalendar.returnDate)}>
+                {dateLong(fromCalendar.returnDate)} ({nightsLabel(diffNights(departDate, fromCalendar.returnDate))})
+              </button>
+              . Ahora cada círculo muestra solo el precio de la <strong>vuelta</strong>: el total es ida + vuelta.
+            </p>
+          )}
         </div>
       }
       title={<>Elige la vuelta · {monthTitle(month)}</>}
@@ -76,8 +92,10 @@ export function ReturnCalendar({ month, departDate, departPrice, data, loading, 
         }
         const o = byDate.get(date);
         const price = o ? returnCirclePrice(o).price : null;
+        const outOfStay = Boolean(o && stay && (o.nights < stay.min || o.nights > stay.max));
         return (
           <PriceCircle
+            dim={outOfStay}
             top={day}
             bottom={o?.price ? `${o.nights} n` : undefined}
             price={price}
@@ -97,4 +115,8 @@ export function ReturnCalendar({ month, departDate, departPrice, data, loading, 
       footer={options && options.every((o) => !o.price) && <p className="muted small">No hay precios de vuelta para esta ida en las fuentes.</p>}
     />
   );
+}
+
+function diffNights(a: string, b: string) {
+  return Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
 }
