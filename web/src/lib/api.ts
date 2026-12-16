@@ -25,11 +25,13 @@ export const STATIC_SITE = import.meta.env.VITE_STATIC === '1';
 
 async function get<T>(path: string, params: Record<string, string | number | undefined>, signal?: AbortSignal): Promise<T> {
   if (STATIC_SITE) {
-    const { staticGet } = await import('../static/staticServer.ts');
-    signal?.throwIfAborted();
     try {
+      // Dentro del try: si falla la descarga del código (p. ej. sin conexión) se muestra un error con «Reintentar».
+      const { staticGet } = await import('../static/staticServer.ts');
+      signal?.throwIfAborted();
       return (await staticGet(path, params)) as T;
     } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e;
       throw new ApiRequestError((e as { status?: number }).status ?? 500, (e as Error).message);
     }
   }

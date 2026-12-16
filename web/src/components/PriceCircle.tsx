@@ -21,11 +21,13 @@ interface Props {
   note?: string | null;
   /** Atenuado (p. ej. fuera de la estancia elegida); sigue siendo pulsable. */
   dim?: boolean;
+  /** Web pública: hay vuelos concretos guardados (se marca con ✈). */
+  flights?: boolean;
   onClick?: () => void;
 }
 
 /** Círculo de precio: el color depende del tramo dinámico (0 = verde oscuro … 4 = rojo, null = gris). */
-export function PriceCircle({ dim, note, top, bottom, price, was, wasTotal, tier, priceKind, selected, highlighted, disabled, size = 'lg', ariaLabel, onClick }: Props) {
+export function PriceCircle({ flights, dim, note, top, bottom, price, was, wasTotal, tier, priceKind, selected, highlighted, disabled, size = 'lg', ariaLabel, onClick }: Props) {
   const tierClass = tier == null ? 'tier-none' : `tier-${tier}`;
   // Precio guardado u orientativo (no es un precio en vivo de ahora mismo): se marca a la vista, no solo en el title.
   const approx = price != null && priceKind === 'cached';
@@ -40,10 +42,18 @@ export function PriceCircle({ dim, note, top, bottom, price, was, wasTotal, tier
       onClick={onClick}
       disabled={disabled || price == null}
       aria-pressed={selected}
-      aria-label={`${ariaLabel}: ${price ? `${approx ? 'aproximadamente ' : ''}${money(price)}${tier != null ? `, ${TIER_LABELS[tier]}` : ''}${approx ? ', precio guardado u orientativo' : ''}${dropText}${note ? `, ${note}` : ''}` : 'sin datos'}`}
-      title={price ? `${money(price)}${tier != null ? ` · ${TIER_LABELS[tier]}` : ''}${priceKind === 'cached' ? ' · precio guardado u orientativo: puede haber cambiado' : ''}${dropped ? ` · ${what} (antes ${money(was)})` : ''}${note ? ` · ${note}` : ''}` : 'Sin disponibilidad o sin datos'}
+      aria-label={`${ariaLabel}: ${price ? `${approx ? 'aproximadamente ' : ''}${money(price)}${tier != null ? `, ${TIER_LABELS[tier]}` : ''}${approx ? ', precio guardado u orientativo' : ''}${dropText}${note ? `, ${note}` : ''}${flights ? ', con vuelos concretos' : ''}` : 'sin datos'}`}
+      title={price ? `${money(price)}${tier != null ? ` · ${TIER_LABELS[tier]}` : ''}${priceKind === 'cached' ? ' · precio guardado u orientativo: puede haber cambiado' : ''}${dropped ? ` · ${what} (antes ${money(was)})` : ''}${note ? ` · ${note}` : ''}${flights ? ' · ✈ con vuelos concretos en «Ver vuelos»' : ''}` : 'Sin precio guardado'}
     >
-      <span className="pc-top">{top}</span>
+      <span className="pc-top">
+        {top}
+        {flights && price != null && (
+          <span className="pc-flights" aria-hidden>
+            {' '}
+            ✈
+          </span>
+        )}
+      </span>
       <span className="pc-dot">
         {dropped && (
           <span className="pc-drop" aria-hidden>

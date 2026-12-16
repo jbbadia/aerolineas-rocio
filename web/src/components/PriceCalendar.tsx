@@ -57,7 +57,8 @@ export function PriceCalendar({ month, data, loading, error, selectedDate, onSel
             priceKind={d?.priceKind ?? null}
             selected={date === selectedDate}
             highlighted={cheapest?.date === date}
-            ariaLabel={`Salida el ${date}`}
+            ariaLabel={`Salida el ${dateLong(date)}`}
+            flights={d?.hasFlights}
             note={
               [
                 d?.shows === 'outbound'

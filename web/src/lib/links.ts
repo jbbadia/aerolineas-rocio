@@ -52,16 +52,16 @@ export function externalSearches(t: Trip): ExternalSearch[] {
   const sky = new URLSearchParams({ adultsv2: String(t.adults), cabinclass: skyCabin[t.cabin], rtn: '1' });
   return [
     {
+      id: 'google',
+      label: 'Google Flights',
+      url: `https://www.google.com/travel/flights?${google}`,
+      note: 'Todas las aerolíneas (de aquí salen los precios de la app)',
+    },
+    {
       id: 'ryanair',
       label: 'Ryanair',
       url: `https://www.ryanair.com/es/es/trip/flights/select?${ryanair}`,
       note: 'Web oficial de Ryanair (si no vuela esa ruta, no mostrará vuelos)',
-    },
-    {
-      id: 'google',
-      label: 'Google Flights',
-      url: `https://www.google.com/travel/flights?${google}`,
-      note: 'Todas las aerolíneas que muestra Google Flights',
     },
     {
       id: 'skyscanner',

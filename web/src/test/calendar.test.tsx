@@ -53,7 +53,7 @@ describe('PriceCalendar', () => {
     render(
       <PriceCalendar month="2027-06" data={data} loading={false} error={null} selectedDate={null} canGoPrev canGoNext onPrev={noop} onNext={noop} onSelect={onSelect} onRetry={noop} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /Salida el 2027-06-10/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Salida el [^,]+, 10 jun\b/ }));
     expect(onSelect).toHaveBeenCalledWith('2027-06-10');
   });
 
@@ -63,7 +63,7 @@ describe('PriceCalendar', () => {
     );
     expect(screen.getByText(/Día más barato del mes/)).toHaveTextContent('10');
     expect(screen.getByText('Excepcional')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Salida el 2027-06-12/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /Salida el [^,]+, 12 jun\b/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('muestra error con opción de reintentar', () => {

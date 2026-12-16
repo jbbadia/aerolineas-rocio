@@ -52,6 +52,7 @@ interface PairBest {
   wasPerPax?: number;
   outboundFlight?: FlightHint;
   inboundFlight?: FlightHint;
+  hasFlights?: boolean;
 }
 
 export class SearchService {
@@ -88,8 +89,11 @@ export class SearchService {
     const today = this.today();
 
     const bestByDay = new Map<string, PairBest>();
+    // Días con vuelos concretos disponibles (solo lo informa la web pública; en el PC siempre se pueden buscar).
+    const flightsDays = new Set<string>();
     for (const p of pairs) {
       if (!matchesStay(p.departDate, p.returnDate, q.flex, stay)) continue;
+      if (p.hasFlights) flightsDays.add(p.departDate);
       const cur = bestByDay.get(p.departDate);
       if (!cur || p.amountPerPax < cur.amountPerPax) bestByDay.set(p.departDate, p);
     }
@@ -113,7 +117,8 @@ export class SearchService {
     const prices = [...bestByDay.keys()].map((d) => shownPerPax(d)! * q.adults);
     const thresholds = computeThresholds(prices);
     const days: CalendarDay[] = daysInMonth(q.month).map((date) => {
-      const b = date >= today ? bestByDay.get(date) : undefined;
+      // Hoy no: los precios guardados de hoy ya no sirven (y el calendario de Google empieza mañana).
+      const b = date > today ? bestByDay.get(date) : undefined;
       if (!b) return { date, price: null, bestReturnDate: null, priceKind: null, provider: null, tier: null };
       const total = { amount: round2(b.amountPerPax * q.adults), currency: q.currency };
       const ida = idaByDay.get(date);
@@ -131,6 +136,7 @@ export class SearchService {
           outbound: { amount, currency: q.currency },
           was: null,
           outboundFlight: ida.outboundFlight ?? null,
+          ...(flightsDays.has(date) ? { hasFlights: true } : {}),
         };
       }
       return {
@@ -145,6 +151,7 @@ export class SearchService {
         outbound: legMoney(b.outboundPerPax, q.adults, q.currency),
         was: dropMoney(b, q.adults, q.currency),
         outboundFlight: b.outboundFlight ?? null,
+        ...(flightsDays.has(date) ? { hasFlights: true } : {}),
       };
     });
 
@@ -198,6 +205,7 @@ export class SearchService {
         was: b ? dropMoney(b, q.adults, q.currency) : null,
         outboundFlight: b?.outboundFlight ?? null,
         inboundFlight: b?.inboundFlight ?? null,
+        ...(b?.hasFlights != null ? { hasFlights: b.hasFlights } : {}),
       };
     });
     return { query: q, options, thresholds, ...this.meta(sources, warnings) };
@@ -269,9 +277,9 @@ export class SearchService {
     const warnings: string[] = [];
     const days = daysInMonth(month);
     const today = this.today();
-    const departFrom = days[0] < today ? today : days[0];
+    const departFrom = days[0] <= today ? addDays(today, 1) : days[0];
     const departTo = days[days.length - 1] > this.horizon() ? this.horizon() : days[days.length - 1];
-    if (departTo < today) return { pairs: [], sources: [], warnings: ['Ese mes ya ha pasado.'] };
+    if (departTo <= today) return { pairs: [], sources: [], warnings: ['Ese mes ya ha pasado.'] };
     if (departFrom > departTo) return { pairs: [], sources: [], warnings: ['Solo se pueden consultar fechas de hasta un año vista.'] };
 
     const providers = this.registry.calendarProviders();
@@ -314,6 +322,8 @@ export class SearchService {
         if (!this.registry.demoActive && qt.priceKind === 'demo') continue;
         const k = `${qt.departDate}|${qt.returnDate}`;
         const cur = best.get(k);
+        // Hay vuelos concretos para el par si CUALQUIER fuente los tiene.
+        if (cur && qt.hasFlights) cur.hasFlights = true;
         if (!cur || qt.pricePerPax.amount < cur.amountPerPax) {
           best.set(k, {
             departDate: qt.departDate,
@@ -326,6 +336,7 @@ export class SearchService {
             wasPerPax: qt.wasPerPax,
             outboundFlight: qt.outboundFlight,
             inboundFlight: qt.inboundFlight,
+            hasFlights: qt.hasFlights || cur?.hasFlights,
           });
         }
       }

@@ -30,14 +30,6 @@ export type CabinClass = z.infer<typeof CabinClass>;
 export const FlexMode = z.enum(['any', 'weekend', 'stay_2_3', 'stay_4_5', 'stay_6_7', 'custom']);
 export type FlexMode = z.infer<typeof FlexMode>;
 
-export const STAY_PRESETS: Record<Exclude<FlexMode, 'custom'>, { min: number; max: number; label: string }> = {
-  any: { min: 1, max: 14, label: 'Cualquier día del mes' },
-  weekend: { min: 1, max: 3, label: 'Fin de semana' },
-  stay_2_3: { min: 2, max: 3, label: 'Estancia de 2-3 días' },
-  stay_4_5: { min: 4, max: 5, label: 'Estancia de 4-5 días' },
-  stay_6_7: { min: 6, max: 7, label: 'Estancia de 6-7 días' },
-};
-
 // ---------------------------------------------------------------------------
 // Peticiones
 // ---------------------------------------------------------------------------
@@ -200,6 +192,8 @@ export interface CalendarDay {
   was?: Money | null;
   /** Aerolínea y vuelo del precio de la ida, si se sabe. */
   outboundFlight?: FlightHint | null;
+  /** Web pública: hay vuelos concretos guardados con salida ese día. */
+  hasFlights?: boolean;
 }
 
 export type PriceTier = 0 | 1 | 2 | 3 | 4;
@@ -229,6 +223,8 @@ export interface ReturnOption {
   /** Aerolínea y vuelo de cada parte del precio, si se sabe. */
   outboundFlight?: FlightHint | null;
   inboundFlight?: FlightHint | null;
+  /** Web pública: true/false si hay o no vuelos concretos para este par (sin valor = se pueden buscar). */
+  hasFlights?: boolean;
   priceKind: PriceKind | null;
   provider: string | null;
   tier: PriceTier | null;
@@ -305,8 +301,10 @@ export interface ProvidersResponse {
   demoMode: boolean;
   /** "Hoy" según el servidor (APP_TIMEZONE): la web usa el mismo día que el servidor. */
   today?: string;
-  /** Solo en la web pública (GitHub Pages): cuándo se generó la copia diaria de precios. */
+  /** Solo en la web pública (GitHub Pages): fecha REAL de los precios de la copia (no la de la última ejecución). */
   snapshotAt?: string | null;
+  /** Web pública: 'fresh' (< 36 h), 'old' (avisar), 'expired' (> 7 días: no se muestran precios), 'missing' o 'error'. */
+  snapshotState?: 'fresh' | 'old' | 'expired' | 'missing' | 'error';
   /** Rutas incluidas en la copia diaria (p. ej. ["VLC-IBZ"]). */
   snapshotRoutes?: string[];
 }

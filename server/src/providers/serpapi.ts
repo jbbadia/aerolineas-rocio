@@ -117,7 +117,7 @@ export class SerpApiProvider implements FlightProvider {
     const today = this.today();
     this.store?.prune((k, e) =>
       (k.startsWith('serp:leg:') && k.slice(-10) < today) ||
-      ((k.startsWith('serp:cal:') || k.startsWith('serp:days:')) && Date.now() - e.at > 30 * 86_400_000),
+      ((k.startsWith('serp:cal:') || k.startsWith('serp:days:') || k.startsWith('serp:legdays:')) && Date.now() - e.at > 30 * 86_400_000),
     );
   }
 
@@ -286,8 +286,22 @@ export class SerpApiProvider implements FlightProvider {
    * cada precio. Se FUSIONA (no se sobrescribe): una respuesta parcial de Google
    * no borra días que ya se conocían. También lo alimentan las búsquedas de vuelos.
    */
-  private mergeDays(dir: string, prices: Iterable<[string, number]>, at: number) {
+  private mergeDays(dir: string, prices: Iterable<[string, number]>, at: number, source: 'calendar' | 'flights' = 'calendar') {
     if (!this.store) return;
+    // Los precios de vuelos concretos se guardan APARTE: el historial de bajadas solo
+    // compara precios del calendario entre sí (el más barato de una búsqueda de vuelos
+    // puede no coincidir con el del calendario y eso no es una bajada).
+    if (source === 'flights') {
+      const key = `serp:legdays:${dir}`;
+      const today = this.today();
+      const days: Record<string, [number, number]> = {};
+      for (const [d, v] of Object.entries(this.store.get<Record<string, unknown>>(key)?.value ?? {})) {
+        if (d > today && isEntry(v)) days[d] = [v[0], v[1]];
+      }
+      for (const [d, p] of prices) if (d > today && p > 0) days[d] = [p, at];
+      this.store.set(key, days);
+      return;
+    }
     const key = `serp:days:${dir}`;
     const today = this.today();
     const days: Record<string, unknown> = {};
@@ -300,19 +314,32 @@ export class SerpApiProvider implements FlightProvider {
   }
 
   /** Últimos precios guardados de un sentido (día → precio y fecha del precio). */
-  private savedDays(dir: string): Map<string, { price: number; at: number; was?: number }> {
+  private savedDays(dir: string): Map<string, { price: number; at: number }> {
     const tomorrow = addDays(this.today(), 1);
-    const out = new Map<string, { price: number; at: number; was?: number }>();
+    const out = new Map<string, { price: number; at: number }>();
     // Formato anterior (solo la última ventana completa), por compatibilidad.
     const legacy = this.store?.get<Record<string, number>>(`serp:cal:${dir}`);
     for (const [d, p] of Object.entries(legacy?.value ?? {})) {
       if (d >= tomorrow && typeof p === 'number') out.set(d, { price: p, at: legacy!.at });
     }
-    for (const [d, v] of Object.entries(this.store?.get<Record<string, unknown>>(`serp:days:${dir}`)?.value ?? {})) {
-      if (d >= tomorrow && isEntry(v)) {
-        const cur = out.get(d);
-        if (!cur || v[1] >= cur.at) out.set(d, { price: v[0], at: v[1], was: recentDrop(v, Date.now()) });
+    // Calendario y, encima, los precios más recientes de búsquedas de vuelos.
+    for (const key of [`serp:days:${dir}`, `serp:legdays:${dir}`]) {
+      for (const [d, v] of Object.entries(this.store?.get<Record<string, unknown>>(key)?.value ?? {})) {
+        if (d >= tomorrow && isEntry(v)) {
+          const cur = out.get(d);
+          if (!cur || v[1] >= cur.at) out.set(d, { price: v[0], at: v[1] });
+        }
       }
+    }
+    return out;
+  }
+
+  /** Bajadas recientes vistas EN EL CALENDARIO: día → { precio actual, precio anterior }. */
+  private calendarDrops(dir: string): Map<string, { price: number; was: number }> {
+    const out = new Map<string, { price: number; was: number }>();
+    for (const [d, v] of Object.entries(this.store?.get<Record<string, unknown>>(`serp:days:${dir}`)?.value ?? {})) {
+      const was = recentDrop(v, Date.now());
+      if (was != null && isEntry(v)) out.set(d, { price: v[0], was });
     }
     return out;
   }
@@ -364,7 +391,7 @@ export class SerpApiProvider implements FlightProvider {
     // Precio anterior (más alto) de los días que han bajado hace poco.
     const drops = (prices: Map<string, number>) => {
       const was = new Map<string, number>();
-      for (const [d, v] of this.savedDays(dir)) if (v.was != null && prices.get(d) === v.price) was.set(d, v.was);
+      for (const [d, v] of this.calendarDrops(dir)) if (prices.get(d) === v.price) was.set(d, v.was);
       return was;
     };
     try {
@@ -440,7 +467,7 @@ export class SerpApiProvider implements FlightProvider {
         const at = Date.now();
         this.store?.set(key, r, at);
         // El vuelo más barato del día es un precio real y reciente: actualiza el calendario guardado.
-        if (r.list.length) this.mergeDays(`${from}-${to}-${q.cabin}-${q.currency}`, [[date, r.list[0].price!]], at);
+        if (r.list.length) this.mergeDays(`${from}-${to}-${q.cabin}-${q.currency}`, [[date, r.list[0].price!]], at, 'flights');
         return { ...r, at, stale: false };
       } catch (err) {
         const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null; insight?: LegResult['insight'] }>(key);

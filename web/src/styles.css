@@ -1415,3 +1415,40 @@ code {
 :root[data-theme='dark'] .insights .ins-low strong:last-of-type {
   color: #5fd18a;
 }
+
+/* Web pública: días con vuelos concretos guardados */
+.pc-flights {
+  color: var(--brand);
+  font-weight: 700;
+}
+.no-flights {
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+  color: var(--text);
+}
+/* «¿Por qué no coincide con Ryanair?» */
+.why-different {
+  margin: 0 0 10px;
+}
+.why-different summary {
+  cursor: pointer;
+  color: var(--brand);
+  font-weight: 600;
+}
+.why-different ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+/* Aviso superior cuando los precios no son de hoy */
+.static-banner.is-old {
+  background: #fff3d1;
+  color: #5c4100;
+}
+:root[data-theme='dark'] .static-banner.is-old {
+  background: #3a2f10;
+  color: #f3cf6b;
+}

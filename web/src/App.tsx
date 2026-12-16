@@ -1,5 +1,5 @@
 import type { CabinClass, FlightHint, Leg, OffersResponse, ProviderQuota, ProvidersResponse, ReturnOption } from '@rocio/shared';
-import { FlexMode as FlexModeSchema, todayISO } from '@rocio/shared';
+import { STAY_PRESETS, todayISO, type FlexMode } from '@rocio/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { DealsPanel } from './components/DealsPanel';
 import { KindBadge } from './components/KindBadge';
@@ -22,7 +22,9 @@ const APP_TZ = 'Europe/Madrid';
 function initialState() {
   const u = new URLSearchParams(window.location.search);
   const iata = (v: string | null, d: string) => (v && /^[A-Za-z]{3}$/.test(v) ? v.toUpperCase() : d);
-  const flexParsed = FlexModeSchema.safeParse(u.get('flex'));
+  // Sin Zod aquí: así no entra en la descarga inicial de la web (unos 24 KB menos en el móvil).
+  const flexRaw = u.get('flex');
+  const flexOk = flexRaw === 'custom' || (flexRaw != null && flexRaw in STAY_PRESETS);
   const thisMonth = todayISO(new Date(), APP_TZ).slice(0, 7);
   const m = u.get('month');
   const month = m && /^\d{4}-\d{2}$/.test(m) && m >= thisMonth && m <= addMonths(thisMonth, MAX_MONTHS_AHEAD) ? m : thisMonth;
@@ -32,7 +34,7 @@ function initialState() {
     destination: iata(u.get('to'), 'IBZ'),
     adults: Math.min(9, Math.max(1, num('adults') ?? 1)),
     cabin: (['economy', 'premium_economy', 'business', 'first'].includes(u.get('cabin') ?? '') ? u.get('cabin') : 'economy') as CabinClass,
-    flex: flexParsed.success ? flexParsed.data : 'stay_2_3',
+    flex: flexOk ? (flexRaw as FlexMode) : 'stay_2_3',
     stayMin: num('stayMin'),
     stayMax: num('stayMax'),
   };
@@ -290,15 +292,27 @@ export default function App() {
                       <KindBadge kind={selectedReturn?.priceKind ?? null} calendar />
                     </div>
                     {selectedReturn?.price && (
-                      <p className="muted small calendar-note">
-                        Precio aproximado del calendario de Google (redondeado; puede ir con retraso respecto a la aerolínea). El precio exacto de
-                        cada vuelo aparece en «Ver vuelos».
-                      </p>
+                      <>
+                        <p className="muted small calendar-note">
+                          Precio aproximado del calendario de Google{STATIC_SITE ? ' (copia diaria)' : ''}: redondeado y puede ir con retraso respecto a
+                          la aerolínea.
+                        </p>
+                        <WhyDifferent />
+                      </>
                     )}
-                    <button type="button" className="btn btn-primary btn-lg" onClick={() => (showFlights ? offers.reload() : setShowFlights(true))}>
-                      {showFlights ? 'Actualizar vuelos' : quota && noQuota(quota) ? 'Ver precios guardados' : 'Ver vuelos'}
-                    </button>
-                    <CostHint cost={cost.current?.cost ?? null} quota={quota} />
+                    {STATIC_SITE && selectedReturn?.hasFlights === false ? (
+                      <p className="no-flights small" role="note">
+                        La web solo guarda vuelos concretos de la combinación más barata (días marcados con ✈). Para ver los vuelos de estas
+                        fechas, usa Google Flights o Ryanair aquí abajo.
+                      </p>
+                    ) : (
+                      <>
+                        <button type="button" className="btn btn-primary btn-lg" onClick={() => (showFlights ? offers.reload() : setShowFlights(true))}>
+                          {showFlights ? 'Actualizar vuelos' : quota && noQuota(quota) ? 'Ver precios guardados' : 'Ver vuelos'}
+                        </button>
+                        <CostHint cost={cost.current?.cost ?? null} quota={quota} />
+                      </>
+                    )}
                     <div className="external">
                       <span className="muted small">Buscar estas fechas también en:</span>
                       <div className="external-links">
@@ -405,7 +419,7 @@ function QuotaText({ q }: { q: ProviderQuota }) {
   );
 }
 
-/** Aviso de la web pública: precios de la copia diaria, con su fecha. */
+/** Aviso de la web pública: de cuándo son los precios, en lenguaje claro. */
 function StaticBanner({ data }: { data: ProvidersResponse | null }) {
   if (!data) return null;
   const when = data.snapshotAt
@@ -414,19 +428,49 @@ function StaticBanner({ data }: { data: ProvidersResponse | null }) {
       )
     : null;
   const routes = (data.snapshotRoutes ?? []).map((r) => r.replace('-', ' ⇄ ')).join(', ');
+  const state = data.snapshotState ?? (when ? 'fresh' : 'missing');
+  const ext = 'Para el precio exacto de ahora, usa los botones de Google Flights, Ryanair o Skyscanner.';
   return (
-    <div className="static-banner" role="note">
-      {when ? (
+    <div className={`static-banner${state === 'fresh' ? '' : ' is-old'}`} role="note">
+      {state === 'fresh' && when && (
         <>
-          <strong>Versión web:</strong> precios de la actualización del <strong>{when}</strong> (se actualizan cada día)
-          {routes && <> para {routes}</>}. Pueden haber cambiado: para el precio exacto usa los botones de Ryanair, Google Flights o Skyscanner.
-        </>
-      ) : (
-        <>
-          <strong>Versión web:</strong> todavía no hay copia de precios. Usa los botones de Ryanair, Google Flights o Skyscanner.
+          Precios de Google Flights guardados el <strong>{when}</strong>
+          {routes && <> para {routes}</>} (se renuevan cada mañana). Pueden haber cambiado. {ext}
         </>
       )}
+      {state === 'old' && when && (
+        <>
+          ⚠️ Estos precios son del <strong>{when}</strong>: la actualización diaria no ha traído precios nuevos y pueden haber cambiado. {ext}
+        </>
+      )}
+      {state === 'expired' && (
+        <>
+          ⚠️ Los precios guardados{when ? <> (del <strong>{when}</strong>)</> : null} son demasiado antiguos y no se muestran. {ext}
+        </>
+      )}
+      {(state === 'missing' || state === 'error') && <>⚠️ Ahora mismo no hay precios guardados. {ext}</>}
     </div>
+  );
+}
+
+/** «¿Por qué no coincide con Ryanair?»: las razones reales de una diferencia de precio. */
+function WhyDifferent() {
+  return (
+    <details className="why-different small">
+      <summary>¿Por qué no coincide con el precio de Ryanair?</summary>
+      <ul>
+        <li>
+          El precio puede ser de <strong>otra aerolínea</strong> (p. ej. Vueling): Google Flights compara todas. Mira la aerolínea debajo de cada
+          precio.
+        </li>
+        <li>Ida y vuelta son <strong>dos billetes solo ida</strong>, que pueden ser de aerolíneas distintas.</li>
+        <li>
+          El calendario de Google va <strong>redondeado</strong> y a veces con unas horas de <strong>retraso</strong>.
+        </li>
+        {STATIC_SITE && <li>En esta web los precios son de la <strong>copia diaria</strong>, no de este momento.</li>}
+        <li>El precio no incluye maleta ni asiento: las aerolíneas los cobran aparte.</li>
+      </ul>
+    </details>
   );
 }
 

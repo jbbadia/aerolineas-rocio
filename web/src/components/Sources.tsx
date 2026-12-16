@@ -12,11 +12,12 @@ export function Sources({ meta }: { meta: ResponseMeta | null }) {
       ))}
       {meta.sources.length > 0 && (
         <p className="muted xsmall">
-          Fuentes consultadas:{' '}
+          Precios de:{' '}
           {meta.sources.map((s, i) => (
             <span key={s.provider} className={s.ok ? '' : 'source-error'}>
               {i > 0 && ' · '}
-              {s.label}: {s.ok ? `${s.count} resultados${s.fromCache ? ' (caché)' : ` en ${s.ms} ms`}` : `error — ${s.error}`}
+              {s.label}
+              {s.ok ? '' : `: no disponible (${s.error})`}
             </span>
           ))}
         </p>

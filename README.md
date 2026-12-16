@@ -109,8 +109,12 @@ Hay una versión pública en **https://jbbadia.github.io/aerolineas-rocio/** que
 - No tiene servidor: la publica el workflow [`pages.yml`](.github/workflows/pages.yml). Una vez al día (y al lanzarlo a mano desde *Actions*) genera una **copia de precios** (`data/snapshot.json`) con las claves guardadas como *secretos* del repositorio (`SERPAPI_KEY`, `TRAVELPAYOUTS_TOKEN`, `TRAVELPAYOUTS_MARKER`); las claves nunca llegan a la web.
 - Al subir cambios de código se reutiliza la copia ya publicada: no gasta cupo.
 - Los visitantes **no gastan búsquedas**: todos los precios salen de esa copia, llevan «≈» y la fecha en que se obtuvieron. Pueden haber cambiado; para el precio exacto están los botones de Ryanair, Google Flights y Skyscanner.
-- Solo incluye la ruta **VLC ⇄ IBZ** (variable `SNAPSHOT_ROUTES`) y vuelos concretos de los días más baratos (`SNAPSHOT_LEGS_PER_DIR`, 1 por sentido).
-- Gasto: 2 calendarios + 2 búsquedas de vuelos ≈ **4 búsquedas al día ≈ 120 al mes**, del mismo cupo mensual que la app local. Si quedan menos de `SNAPSHOT_MIN_QUOTA` (40), la copia no consulta SerpApi y conserva los últimos precios.
+- Solo incluye la ruta **VLC ⇄ IBZ** (variable `SNAPSHOT_ROUTES`). Fuera de esa ruta, de la clase turista o de los días que cubre la copia, la web lo explica y no inventa precios.
+- Vuelos concretos: solo los de la **combinación ida + vuelta más barata** (1 a 14 noches). Los días que tienen vuelos guardados llevan **✈** en el círculo; en el resto se ofrece buscar en Google Flights, Ryanair o Skyscanner. Si esos vuelos tienen menos de 72 h y su precio coincide con el calendario, no se vuelven a pagar.
+- **Fecha real del precio:** el aviso de arriba dice cuándo se consultaron los precios. Con más de **36 h** avisa de que pueden estar desfasados; con más de **7 días** deja de mostrarlos.
+- Las bajadas de precio («Antes X €») solo se anuncian si se vieron en el calendario de Google, nunca comparando precios de fuentes distintas. No se muestra precio para el día de hoy.
+- Gasto: 2 calendarios + hasta 2 búsquedas de vuelos ≈ **4 búsquedas al día**, del mismo cupo mensual que la app local. Tope de **100 al mes** para la copia (`SNAPSHOT_MONTHLY_MAX`), y si quedan menos de 40 en la cuenta (`SNAPSHOT_MIN_QUOTA`) no consulta SerpApi y conserva los últimos precios. En la práctica, unas **90 al mes**.
+- Si la descarga de la copia anterior falla, el workflow se detiene en vez de publicar una copia vacía. Cada copia queda guardada 30 días como *artifact* para poder volver atrás.
 
 ## Qué funciona de verdad y qué necesita credenciales
 

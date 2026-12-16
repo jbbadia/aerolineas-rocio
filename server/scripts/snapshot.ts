@@ -3,21 +3,27 @@
  *
  *   npx tsx scripts/snapshot.ts --out ../web/public/data/snapshot.json [--prev URL] [--refresh]
  *
- * Sin --refresh solo descarga la copia publicada (--prev) y la vuelve a escribir:
- * no gasta cupo (se usa al publicar cambios de código). Con --refresh consulta
- * SerpApi y Aviasales con las claves de las variables de entorno (en GitHub,
- * secretos del repositorio; nunca se escriben en la copia).
+ * Sin --refresh solo descarga la copia publicada (--prev), la PODA (quita días
+ * pasados y datos de más de 7 días) y la vuelve a escribir: no gasta cupo (se usa
+ * al publicar cambios de código). Con --refresh consulta SerpApi y Aviasales con
+ * las claves de las variables de entorno (en GitHub, secretos del repositorio;
+ * nunca se escriben en la copia).
  *
- * Variables opcionales: SNAPSHOT_ROUTES (VLC-IBZ), SNAPSHOT_LEGS_PER_DIR (1),
- * SNAPSHOT_MIN_QUOTA (40), SNAPSHOT_TP_MONTHS (12).
+ * Si la web publicada existe pero no se puede descargar, el script FALLA (así no
+ * se publica encima una copia más vieja). Solo si aún no existe (404) se parte de
+ * la copia incluida en el repositorio.
+ *
+ * Variables opcionales: SNAPSHOT_ROUTES (VLC-IBZ), SNAPSHOT_MIN_QUOTA (40),
+ * SNAPSHOT_MONTHLY_MAX (100), SNAPSHOT_TP_MONTHS (12).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { todayISO } from '@rocio/shared';
 import { loadConfig } from '../src/config.ts';
 import { SerpApiProvider } from '../src/providers/serpapi.ts';
 import { TravelpayoutsProvider } from '../src/providers/travelpayouts.ts';
-import { refreshSnapshot } from '../src/snapshot/build.ts';
-import type { Snapshot } from '../src/snapshot/format.ts';
+import { pruneSnapshot, refreshSnapshot } from '../src/snapshot/build.ts';
+import { parseSnapshot, SnapshotSchema, type Snapshot } from '../src/snapshot/format.ts';
 
 const args = process.argv.slice(2);
 const arg = (name: string) => {
@@ -28,36 +34,51 @@ const out = resolve(arg('--out') ?? '../web/public/data/snapshot.json');
 const prevUrl = arg('--prev');
 const refresh = args.includes('--refresh');
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d);
+const fail = (msg: string): never => {
+  console.error(msg);
+  process.exit(1);
+};
 
 let prev: Snapshot | null = null;
+let firstPublish = !prevUrl;
 if (prevUrl) {
+  // Sin caché (Pages sirve con max-age=600): siempre la última publicada.
+  const url = `${prevUrl}${prevUrl.includes('?') ? '&' : '?'}t=${Date.now()}`;
+  let res: Response;
   try {
-    const res = await fetch(prevUrl, { signal: AbortSignal.timeout(30_000) });
-    if (res.ok) prev = (await res.json()) as Snapshot;
-    console.log(prev ? `Copia anterior: ${prev.generatedAt}` : `Sin copia anterior (${res.status})`);
+    res = await fetch(url, { signal: AbortSignal.timeout(30_000), headers: { 'Cache-Control': 'no-cache' } });
   } catch (err) {
-    console.log(`Sin copia anterior (${(err as Error).message})`);
+    fail(`No se pudo descargar la copia publicada (${(err as Error).message}): no se publica nada para no perder datos.`);
+  }
+  if (res!.status === 404) {
+    firstPublish = true;
+    console.log('Aún no hay copia publicada (404).');
+  } else if (!res!.ok) {
+    fail(`La copia publicada respondió ${res!.status}: no se publica nada para no perder datos.`);
+  } else {
+    prev = parseSnapshot(await res!.json().catch(() => null));
+    if (!prev) fail('La copia publicada no tiene un formato válido: no se publica nada.');
+    console.log(`Copia anterior: ${prev!.generatedAt}`);
   }
 }
 
-// Primera publicación: si aún no hay web, se parte de la copia incluida en el repositorio.
-if (!prev && existsSync(out)) {
-  try {
-    prev = JSON.parse(readFileSync(out, 'utf8')) as Snapshot;
-    console.log(`Copia del repositorio: ${prev.generatedAt}`);
-  } catch {
-    prev = null;
-  }
+// Primera publicación: se parte de la copia incluida en el repositorio.
+if (!prev && firstPublish && existsSync(out)) {
+  prev = parseSnapshot(JSON.parse(readFileSync(out, 'utf8')));
+  if (prev) console.log(`Copia del repositorio: ${prev.generatedAt}`);
 }
 
-let snap: Snapshot | null = prev;
+const cfg = loadConfig();
+const routes = (process.env.SNAPSHOT_ROUTES ?? 'VLC-IBZ')
+  .split(',')
+  .map((r) => r.trim().toUpperCase())
+  .filter((r) => /^[A-Z]{3}-[A-Z]{3}$/.test(r));
+
+let snap: Snapshot | null = prev
+  ? pruneSnapshot(prev, todayISO(new Date(), cfg.timeZone), Date.now(), { currency: prev.currency, routes: prev.routes })
+  : null;
 if (refresh) {
-  const cfg = loadConfig();
-  const routes = (process.env.SNAPSHOT_ROUTES ?? 'VLC-IBZ')
-    .split(',')
-    .map((r) => r.trim().toUpperCase())
-    .filter((r) => /^[A-Z]{3}-[A-Z]{3}$/.test(r));
-  // Sin límite diario aquí: el gasto lo fija SNAPSHOT_LEGS_PER_DIR; el cupo mensual se respeta con SNAPSHOT_MIN_QUOTA.
+  // Sin límite diario aquí: el gasto lo fijan el tope mensual de la copia y SNAPSHOT_MIN_QUOTA.
   const serp = cfg.serpapi.key ? new SerpApiProvider({ ...cfg.serpapi, dailyBudget: null }, cfg.providerTimeoutMs) : null;
   const tp = cfg.travelpayouts.token ? new TravelpayoutsProvider(cfg.travelpayouts, cfg.providerTimeoutMs) : null;
   snap = await refreshSnapshot(
@@ -66,8 +87,8 @@ if (refresh) {
     {
       routes,
       timeZone: cfg.timeZone,
-      legsPerDir: num(process.env.SNAPSHOT_LEGS_PER_DIR, 1),
       minQuotaLeft: num(process.env.SNAPSHOT_MIN_QUOTA, 40),
+      monthlyMax: num(process.env.SNAPSHOT_MONTHLY_MAX, 100),
       tpMonths: num(process.env.SNAPSHOT_TP_MONTHS, 12),
       log: (m) => console.log(m),
     },
@@ -78,7 +99,7 @@ if (!snap) {
   console.log('No hay copia que publicar (la web mostrará el calendario sin precios).');
   process.exit(0);
 }
-const json = JSON.stringify(snap);
+const json = JSON.stringify(SnapshotSchema.parse(snap));
 // Defensa: la copia nunca debe contener una clave.
 for (const secret of [process.env.SERPAPI_KEY, process.env.TRAVELPAYOUTS_TOKEN]) {
   if (secret && secret.length > 6 && json.includes(secret)) {

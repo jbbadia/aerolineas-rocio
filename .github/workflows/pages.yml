@@ -1,8 +1,12 @@
 name: Web (GitHub Pages)
 
 # Publica la versión web estática en https://jbbadia.github.io/aerolineas-rocio/
-# Una vez al día renueva la copia de precios (gasta ~4 búsquedas del cupo de SerpApi);
-# al publicar cambios de código reutiliza la copia ya publicada sin gastar cupo.
+# - Cada mañana (y a mano desde Actions → Run workflow) renueva la copia de precios:
+#   2 calendarios + como mucho 2 búsquedas de vuelos (tope propio de 100 al mes y
+#   nunca si al cupo le quedarían menos de 40).
+# - Al publicar cambios de código reutiliza la copia ya publicada (podada) sin
+#   gastar cupo y SIN acceso a las claves.
+# - Antes de gastar nada se comprueban tipos y pruebas; si algo falla no se publica.
 on:
   push:
     branches: [main]
@@ -12,8 +16,6 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -22,28 +24,36 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
 
-      - name: Copia de precios
+      # Publicación de código: sin claves, sin gastar cupo.
+      - name: Copia de precios (reutiliza la publicada)
+        if: github.event_name == 'push'
+        working-directory: server
+        run: npx tsx scripts/snapshot.ts --prev https://jbbadia.github.io/aerolineas-rocio/data/snapshot.json
+
+      # Actualización diaria o manual: las claves SOLO en este paso.
+      - name: Copia de precios (actualización)
+        if: github.event_name != 'push'
         working-directory: server
         env:
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
           TRAVELPAYOUTS_MARKER: ${{ secrets.TRAVELPAYOUTS_MARKER }}
           SNAPSHOT_ROUTES: VLC-IBZ
-          SNAPSHOT_LEGS_PER_DIR: '1'
           SNAPSHOT_MIN_QUOTA: '40'
-        run: |
-          ARGS="--prev https://jbbadia.github.io/aerolineas-rocio/data/snapshot.json"
-          if [ "${{ github.event_name }}" != "push" ]; then ARGS="$ARGS --refresh"; fi
-          npx tsx scripts/snapshot.ts $ARGS
+          SNAPSHOT_MONTHLY_MAX: '100'
+        run: npx tsx scripts/snapshot.ts --prev https://jbbadia.github.io/aerolineas-rocio/data/snapshot.json --refresh
 
       - name: Compilar web estática
         env:
@@ -51,17 +61,26 @@ jobs:
           BASE_PATH: /aerolineas-rocio/
         run: npm run build
 
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
+      # Copia de los datos publicados durante 30 días (para poder volver atrás a mano).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: snapshot-${{ github.run_id }}
+          path: web/dist/data/snapshot.json
+          retention-days: 30
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: web/dist
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    # Solo este job puede publicar en Pages (y no ejecuta código del proyecto).
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

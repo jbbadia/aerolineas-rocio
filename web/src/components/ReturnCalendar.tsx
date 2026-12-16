@@ -106,7 +106,8 @@ export function ReturnCalendar({ month, departDate, departPrice, fromCalendar, s
             selected={date === selected}
             highlighted={cheapest?.returnDate === date}
             disabled={date < departDate}
-            ariaLabel={`Vuelta el ${date}${o ? `, ${o.nights} noches` : ''}`}
+            ariaLabel={`Vuelta el ${dateLong(date)}${o ? `, ${nightsLabel(o.nights)}` : ''}`}
+            flights={o?.hasFlights === true}
             note={o?.inboundFlight ? `vuelta: ${flightLabel(o.inboundFlight)}` : null}
             onClick={() => onSelect(date)}
           />

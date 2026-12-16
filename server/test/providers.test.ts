@@ -350,14 +350,35 @@ describe('SerpApi (Google Flights)', () => {
       expect(p10.outboundPerPax).toBe(14);
       expect(p10.inboundPerPax).toBe(13); // la vuelta del 13 también se actualizó con la búsqueda de vuelos
       expect(p10.priceKind).toBe('cached');
-      // Ofertas: ambos sentidos bajaron (50→14 y 30→13): se conoce el total de antes.
-      expect(p10.wasPerPax).toBe(80);
+      // El precio de los vuelos (14 €) es más bajo que el del calendario (50 €), pero eso NO es
+      // una bajada vista: no se anuncia «antes 80 €».
+      expect(p10.wasPerPax).toBeUndefined();
       // Aerolínea de cada parte: la del vuelo más barato ya buscado (coincide con el precio).
       expect(p10.outboundFlight).toEqual({ airline: 'Ryanair', flightNumber: 'FR111', departTime: '10:00' });
       expect(p10.inboundFlight).toEqual({ airline: 'Vueling', flightNumber: 'VY999', departTime: '20:00' });
       // Día sin vuelos buscados: no se supone la aerolínea.
       expect(pairs.find((p) => p.departDate === '2027-06-11')!.outboundFlight).toBeUndefined();
       expect(pairs.some((p) => p.departDate === '2027-06-11')).toBe(true); // no se pierden días
+    });
+
+    it('una bajada vista EN EL CALENDARIO sí se anuncia, con el total de antes', async () => {
+      const store = new JsonStore(null);
+      const window = (out: number) =>
+        mockFetch((url) =>
+          url.searchParams.get('departure_id') === 'VLC'
+            ? { prices: [{ outbound_date: '2027-06-10', price: out }] }
+            : { prices: [{ outbound_date: '2027-06-13', price: 30 }] },
+        );
+      let m = window(50);
+      restore = m.restore;
+      await new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' }).getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx);
+      restore();
+      // 13 h después (ventana caducada) el calendario da 40 € para el mismo día.
+      for (const k of ['serp:cal:VLC-IBZ-economy-EUR', 'serp:cal:IBZ-VLC-economy-EUR']) store.set(k, store.get(k)!.value, Date.now() - 13 * 3_600_000);
+      m = window(40);
+      restore = m.restore;
+      const pairs = await new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' }).getDatePairs(pairReq('2027-06-10', '2027-06-10'), ctx);
+      expect(pairs[0]).toMatchObject({ outboundPerPax: 40, wasPerPax: 80 });
     });
 
     it('sin nada guardado, el error llega tal cual', async () => {

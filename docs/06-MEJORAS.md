@@ -77,3 +77,25 @@ Los votos son cuántos de los 4 agentes pusieron cada propuesta en su top 6.
 **Hallazgo nuevo en la prueba real:** `google_flights` también responde "sin resultados" de forma intermitente. VLC→IBZ del 15-ene dio 8 vuelos y una hora después 0. Por eso un tramo vacío se trata como fallo reintentable: no se guarda y se usan los últimos vuelos buenos si los hay.
 
 **Pendiente (no acordado o requiere datos):** D2 (Travelpayouts solo ida, hay que medir antes cuántos datos da), D6 (`price_insights`), UX6 (lenguaje técnico en algunos mensajes), UX7 (historial "ayer → hoy").
+
+## Reunión 3: la web pública (diciembre de 2026)
+
+Cuatro agentes (producto, datos, seguridad y arquitectura) revisaron https://jbbadia.github.io/aerolineas-rocio/ en dos rondas. Informes completos fuera del repositorio.
+
+| Propuesta | Estado |
+|---|---|
+| Fecha real del precio y aviso si está desfasado (36 h avisa, 7 días oculta) | ✅ |
+| Sin bajadas falsas: solo las vistas en el calendario de Google | ✅ |
+| Sin precio para hoy; clase distinta de turista, rutas y días fuera de la copia explicados | ✅ |
+| Google Flights primero en los enlaces; «¿Por qué no coincide con el precio de Ryanair?» | ✅ |
+| Vuelos de la combinación más barata y marca ✈ en los días con vuelos | ✅ |
+| Carga robusta: valida la copia, reintenta si falla la red, recarga tras 30 min | ✅ |
+| Workflow: tests antes de gastar, secretos solo al actualizar, permisos mínimos, acciones por SHA, `--prev` estricto, artifact de la copia | ✅ |
+| Copia validada con Zod (`@rocio/shared/snapshot`) y reducida (67 KB → 25 KB) | ✅ |
+| Tope mensual de la copia (100) | ✅ |
+| CSP en la web compilada, icono 512 y colores del manifest | ✅ |
+| Fechas completas para lectores de pantalla | ✅ |
+| Rama `data`, service worker, modo sin conexión, separar `App.tsx` | ❌ Descartado en la reunión |
+| Precio del último día de la ventana en «Cualquier día» | ⏸️ No hecho: poco valor |
+| Fecha «encontrado el» de Aviasales | ⏸️ No hecho: la API no la da; se usa la fecha de descarga |
+| Proteger la rama `main` | 👤 Lo tiene que hacer el usuario en GitHub |

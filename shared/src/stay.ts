@@ -1,4 +1,5 @@
-import { STAY_PRESETS, type FlexMode } from './contracts.ts';
+import type { FlexMode } from './contracts.ts';
+import { STAY_PRESETS } from './presets.ts';
 import { diffDays, isWeekendTrip } from './dates.ts';
 
 export interface StayRange {

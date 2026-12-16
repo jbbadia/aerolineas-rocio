@@ -23,3 +23,19 @@ Si encuentras un fallo de seguridad, **no abras un issue público**. Usa
   todos los parámetros.
 - Por defecto el servidor solo escucha en `127.0.0.1`. Para usarla desde el móvil,
   usa Tailscale (red privada), no abras el puerto a Internet.
+
+## Versión web (GitHub Pages)
+
+- Las claves están guardadas como *secretos* del repositorio y solo se entregan al
+  paso que actualiza la copia de precios (ejecución diaria o «Run workflow»). Al subir
+  código, la copia se genera **sin** claves.
+- Antes de gastar ninguna búsqueda se comprueban los tipos y se pasan los tests.
+- Solo el trabajo de despliegue tiene permisos de escritura (`pages`, `id-token`); el
+  resto del workflow solo puede leer. Las acciones externas van fijadas por su SHA.
+- La copia (`data/snapshot.json`) se valida con un esquema antes de publicarse y al
+  cargarla en el navegador, y se comprueba que no contiene ninguna clave. Cada copia
+  publicada se guarda 30 días como *artifact* del workflow por si hay que volver atrás.
+- La web compilada lleva una política de seguridad (CSP) que solo permite scripts,
+  estilos y conexiones del propio sitio.
+- Recomendado: proteger la rama `main` en *Settings → Branches* para que nadie pueda
+  forzar cambios en el workflow.

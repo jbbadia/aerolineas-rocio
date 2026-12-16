@@ -5,7 +5,7 @@ const INFO: Record<PriceKind, { text: string; cls: string; title: string }> = {
   cached: {
     text: 'Orientativo',
     cls: 'badge-warn',
-    title: 'Precio encontrado recientemente por otros usuarios. Compruébalo en la web de reserva.',
+    title: 'Precio guardado (no de este momento): puede haber cambiado. Compruébalo en la web de reserva.',
   },
   demo: { text: 'DEMO · ficticio', cls: 'badge-demo', title: 'Dato inventado para desarrollo. NO es un precio real.' },
 };

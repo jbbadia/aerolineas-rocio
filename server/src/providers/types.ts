@@ -33,6 +33,8 @@ export interface DatePairQuote {
   /** Aerolínea y vuelo de cada sentido, si una búsqueda de vuelos ya lo confirmó. */
   outboundFlight?: FlightHint;
   inboundFlight?: FlightHint;
+  /** ¿Hay vuelos concretos guardados para este par? (solo la web pública lo informa). */
+  hasFlights?: boolean;
   /** Si el precio es uno GUARDADO (la fuente no respondía), cuándo se obtuvo (ISO). */
   savedAt?: string;
 }

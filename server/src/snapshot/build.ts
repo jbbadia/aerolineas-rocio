@@ -1,19 +1,22 @@
-import { isEntry, mergeDay } from '../lib/priceHistory.ts';
 import { addDays, daysInMonth, todayISO } from '@rocio/shared';
-import type { SerpApiProvider } from '../providers/serpapi.ts';
+import { isEntry, mergeDay } from '../lib/priceHistory.ts';
+import type { SerpApiProvider, SerpItinerary } from '../providers/serpapi.ts';
 import type { TravelpayoutsProvider } from '../providers/travelpayouts.ts';
-import { emptyDir, type Snapshot, type SnapshotDir } from './format.ts';
+import { emptyDir, SnapshotSchema, type Snapshot, type SnapshotDir, type SnapshotLeg } from './format.ts';
 
 export interface SnapshotOptions {
   routes: string[];
   currency?: string;
   timeZone?: string;
-  /** Vuelos concretos que se buscan por sentido en cada actualización (los días más baratos). */
-  legsPerDir: number;
-  /** Si al cupo mensual le quedan menos búsquedas que esto, no se usa SerpApi (se protege el uso en el PC). */
+  /** Si al cupo mensual de SerpApi le quedan menos búsquedas que esto, no se usa (protege el uso en el PC). */
   minQuotaLeft: number;
+  /** Tope propio de búsquedas de la copia al mes (además de minQuotaLeft). */
+  monthlyMax: number;
   /** Meses que se piden a Aviasales (gratis, sin cupo). */
   tpMonths: number;
+  /** Estancias que se consideran para elegir la combinación más barata. */
+  stayMin?: number;
+  stayMax?: number;
   log?: (msg: string) => void;
   now?: () => number;
 }
@@ -23,95 +26,120 @@ export interface SnapshotDeps {
   tp: TravelpayoutsProvider | null;
 }
 
-/** Un vuelo concreto se vuelve a buscar si tiene más de esto. */
-const LEG_MAX_AGE_MS = 20 * 3_600_000;
+/** Un vuelo concreto se vuelve a buscar si tiene más de esto o ya no coincide con el calendario. */
+const LEG_MAX_AGE_MS = 72 * 3_600_000;
 /** Vuelos y precios guardados más antiguos que esto se descartan. */
 const KEEP_MS = 7 * 86_400_000;
+/** Búsquedas por ruta y actualización: 2 calendarios + como mucho 2 vuelos (ida y vuelta de la combinación más barata). */
+const MAX_SEARCHES_PER_ROUTE = 4;
 
 /**
- * Actualiza la copia diaria. Gasto de cupo de SerpApi por ruta y actualización:
- * 2 (calendario, uno por sentido) + legsPerDir × 2 (vuelos). Aviasales es gratis.
+ * Actualiza la copia diaria. Gasto de SerpApi por ruta: 2 (calendario, uno por
+ * sentido) + 0-2 (vuelos de la combinación ida+vuelta más barata, solo si no hay
+ * ya unos recientes que coincidan). Aviasales es gratis. Devuelve una copia
+ * VALIDADA (y reducida a los campos que usa la web).
  */
 export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps, o: SnapshotOptions): Promise<Snapshot> {
   const now = o.now ?? Date.now;
   const log = o.log ?? (() => {});
   const currency = o.currency ?? 'EUR';
   const today = todayISO(new Date(now()), o.timeZone ?? 'Europe/Madrid');
+  const month = today.slice(0, 7);
   const ctx = { signal: AbortSignal.timeout(10 * 60_000) };
 
-  const snap: Snapshot = {
-    version: 1,
-    generatedAt: new Date(now()).toISOString(),
-    currency,
-    routes: o.routes,
-    dirs: {},
-  };
-  // Se parte de la copia anterior: lo que no se pueda actualizar hoy se conserva (con su fecha).
-  for (const [k, d] of Object.entries(prev?.version === 1 ? prev.dirs : {})) snap.dirs[k] = prune(d, today, now());
+  const snap = pruneSnapshot(prev, today, now(), { currency, routes: o.routes });
+  snap.generatedAt = new Date(now()).toISOString();
+  const usage = (snap.serp = snap.serp?.month === month ? snap.serp : { month, used: 0 });
 
   let useSerp = Boolean(deps.serp?.isConfigured());
   if (useSerp) {
+    const need = o.routes.length * MAX_SEARCHES_PER_ROUTE;
     const left = await deps.serp!.refreshQuota();
-    log(`SerpApi: quedan ${left ?? '?'} búsquedas este mes`);
-    if (left !== null && left < o.minQuotaLeft) {
-      log(`Menos de ${o.minQuotaLeft}: hoy no se usa SerpApi (se conserva la copia anterior).`);
+    log(`SerpApi: quedan ${left ?? '?'} búsquedas este mes; la copia lleva ${usage.used} de ${o.monthlyMax}`);
+    if (left === null) {
+      // Sin saber el cupo no se gasta: podría dejar sin búsquedas la app del PC.
+      log('No se pudo consultar el cupo: hoy no se usa SerpApi (se conserva la copia anterior).');
+      useSerp = false;
+    } else if (left - need < o.minQuotaLeft) {
+      log(`Quedarían menos de ${o.minQuotaLeft}: hoy no se usa SerpApi (se conserva la copia anterior).`);
+      useSerp = false;
+    } else if (usage.used + need > o.monthlyMax) {
+      log(`Tope mensual de la copia (${o.monthlyMax}) alcanzado: hoy no se usa SerpApi.`);
       useSerp = false;
     }
   }
 
   for (const route of o.routes) {
     const [a, b] = route.split('-');
-    for (const [from, to] of [
+    const dirs: Array<[string, string]> = [
       [a, b],
       [b, a],
-    ]) {
-      const key = `${from}-${to}`;
-      const dir = (snap.dirs[key] ??= emptyDir());
+    ];
 
-      if (useSerp) {
+    if (useSerp) {
+      for (const [from, to] of dirs) {
+        const dir = (snap.dirs[`${from}-${to}`] ??= emptyDir());
         try {
+          usage.used++;
           const cal = await deps.serp!.calendarDays(from, to, 'economy', currency, ctx);
-          let n = 0;
-          for (const [d, p] of cal.prices) {
-            if (d <= today) continue;
-            dir.days[d] = mergeDay(dir.days[d], p, cal.savedAt.get(d) ?? now());
-            n++;
+          // Si Google no respondió, calendarDays devuelve lo guardado: no es un dato nuevo.
+          if (cal.savedAt.size === 0) {
+            let n = 0;
+            for (const [d, p] of cal.prices) {
+              if (d <= today) continue;
+              dir.days[d] = mergeDay(dir.days[d], p, now());
+              n++;
+            }
+            dir.googleAt = now();
+            log(`${from}-${to}: calendario de Google con ${n} días`);
+          } else {
+            log(`${from}-${to}: Google no respondió; se conservan los precios anteriores`);
           }
-          log(`${key}: calendario de Google con ${n} días${cal.savedAt.size ? ' (guardado: Google no respondió)' : ''}`);
         } catch (err) {
-          log(`${key}: calendario de Google no disponible (${(err as Error).message})`);
-        }
-
-        // Vuelos concretos de los días más baratos que no tengan ya vuelos recientes.
-        const cheapest = Object.entries(dir.days)
-          .filter(([d]) => d > today)
-          .sort((x, y) => x[1][0] - y[1][0])
-          .map(([d]) => d)
-          .filter((d) => !(dir.legs[d] && now() - dir.legs[d].at < LEG_MAX_AGE_MS))
-          .slice(0, o.legsPerDir);
-        for (const d of cheapest) {
-          try {
-            const leg = await deps.serp!.legFlights(from, to, d, 'economy', currency, ctx);
-            dir.legs[d] = { at: leg.at, list: leg.list, url: leg.url, insight: leg.insight ?? null };
-            if (leg.list.length) dir.days[d] = mergeDay(dir.days[d], leg.list[0].price!, leg.at);
-            log(`${key}: ${leg.list.length} vuelos del ${d}`);
-          } catch (err) {
-            log(`${key}: vuelos del ${d} no disponibles (${(err as Error).message})`);
-          }
+          log(`${from}-${to}: calendario de Google no disponible (${(err as Error).message})`);
         }
       }
 
-      if (deps.tp?.isConfigured()) {
+      // Vuelos concretos de la combinación ida + vuelta más barata (así «Ver vuelos»
+      // funciona justo en el total que más destaca la web).
+      const best = cheapestPair(snap.dirs[`${a}-${b}`], snap.dirs[`${b}-${a}`], today, o.stayMin ?? 1, o.stayMax ?? 14);
+      if (best) {
+        log(`Combinación más barata: ${a}→${b} ${best.depart} + ${b}→${a} ${best.ret}`);
+        for (const [from, to, date, price] of [
+          [a, b, best.depart, best.out],
+          [b, a, best.ret, best.back],
+        ] as const) {
+          const dir = snap.dirs[`${from}-${to}`];
+          if (legStillGood(dir.legs[date], price, now())) {
+            log(`${from}-${to}: vuelos del ${date} ya guardados y coinciden (0 búsquedas)`);
+            continue;
+          }
+          try {
+            usage.used++;
+            const leg = await deps.serp!.legFlights(from, to, date, 'economy', currency, ctx);
+            if (leg.stale || !leg.list.length) throw new Error('Google no devolvió vuelos');
+            dir.legs[date] = { at: leg.at, list: slimList(leg.list), url: leg.url, insight: leg.insight ?? null };
+            log(`${from}-${to}: ${leg.list.length} vuelos del ${date}`);
+          } catch (err) {
+            log(`${from}-${to}: vuelos del ${date} no disponibles (${(err as Error).message})`);
+          }
+        }
+      }
+    }
+
+    if (deps.tp?.isConfigured()) {
+      for (const [from, to] of dirs) {
+        const dir = (snap.dirs[`${from}-${to}`] ??= emptyDir());
         const pairs: Array<[string, string, number]> = [];
-        let month = today.slice(0, 7);
+        let m = month;
         for (let i = 0; i < o.tpMonths; i++) {
-          const days = daysInMonth(month);
+          const days = daysInMonth(m);
           try {
             const qs = await deps.tp.getDatePairs(
               {
                 origin: from,
                 destination: to,
-                departFrom: days[0] < today ? addDays(today, 1) : days[0],
+                departFrom: days[0] <= today ? addDays(today, 1) : days[0],
                 departTo: days[days.length - 1],
                 stayMin: 0,
                 stayMax: 30,
@@ -121,31 +149,95 @@ export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps,
               },
               ctx,
             );
-            for (const q of qs) if (q.pricePerPax.currency === currency) pairs.push([q.departDate, q.returnDate, q.pricePerPax.amount]);
+            for (const q of qs) {
+              if (q.pricePerPax.currency === currency && q.departDate > today) pairs.push([q.departDate, q.returnDate, q.pricePerPax.amount]);
+            }
           } catch (err) {
-            log(`${key}: Aviasales ${month} no disponible (${(err as Error).message})`);
+            log(`${from}-${to}: Aviasales ${m} no disponible (${(err as Error).message})`);
           }
-          month = addDays(`${month}-28`, 7).slice(0, 7);
+          m = addDays(`${m}-28`, 7).slice(0, 7);
         }
         // Si Aviasales falla del todo se conserva lo anterior.
         if (pairs.length || !dir.tp.length) {
           dir.tp = dedupePairs(pairs);
           dir.tpAt = now();
         }
-        log(`${key}: Aviasales con ${dir.tp.length} pares de fechas`);
+        log(`${from}-${to}: Aviasales con ${dir.tp.length} pares de fechas`);
       }
     }
+  }
+  log(`Búsquedas de SerpApi de la copia este mes: ${usage.used}`);
+  return SnapshotSchema.parse(snap);
+}
+
+/**
+ * Copia anterior podada (sin días pasados ni datos de más de 7 días) y validada.
+ * Se usa también al publicar sin actualizar, para que nunca se vuelvan a publicar
+ * precios caducados.
+ */
+export function pruneSnapshot(prev: Snapshot | null, today: string, now: number, base: { currency: string; routes: string[] }): Snapshot {
+  const snap: Snapshot = {
+    version: 1,
+    generatedAt: prev?.generatedAt ?? new Date(now).toISOString(),
+    currency: base.currency,
+    routes: base.routes,
+    dirs: {},
+    ...(prev?.serp ? { serp: prev.serp } : {}),
+  };
+  if (prev && prev.currency === base.currency) {
+    for (const [k, d] of Object.entries(prev.dirs)) snap.dirs[k] = pruneDir(d, today, now);
   }
   return snap;
 }
 
-function prune(d: SnapshotDir, today: string, now: number): SnapshotDir {
+function pruneDir(d: SnapshotDir, today: string, now: number): SnapshotDir {
   const out = emptyDir();
   for (const [k, v] of Object.entries(d.days ?? {})) if (k > today && isEntry(v) && now - v[1] < KEEP_MS) out.days[k] = v;
   for (const [k, v] of Object.entries(d.legs ?? {})) if (k > today && now - v.at < KEEP_MS && v.list?.length) out.legs[k] = v;
-  out.tp = (d.tp ?? []).filter(([dep]) => dep > today);
+  out.tp = now - (d.tpAt ?? 0) < KEEP_MS ? (d.tp ?? []).filter(([dep]) => dep > today) : [];
   out.tpAt = d.tpAt ?? 0;
+  if (d.googleAt != null) out.googleAt = d.googleAt;
   return out;
+}
+
+/** Combinación ida + vuelta más barata con los precios del calendario. */
+export function cheapestPair(out: SnapshotDir | undefined, back: SnapshotDir | undefined, today: string, stayMin: number, stayMax: number) {
+  if (!out || !back) return null;
+  let best: { depart: string; ret: string; out: number; back: number } | null = null;
+  for (const [d, [o]] of Object.entries(out.days)) {
+    if (d <= today) continue;
+    for (let n = stayMin; n <= stayMax; n++) {
+      const r = addDays(d, n);
+      const b = back.days[r];
+      if (!b) continue;
+      if (!best || o + b[0] < best.out + best.back) best = { depart: d, ret: r, out: o, back: b[0] };
+    }
+  }
+  return best;
+}
+
+/** ¿Los vuelos guardados de ese día son recientes y su precio coincide con el del calendario? */
+function legStillGood(leg: SnapshotLeg | undefined, calendarPrice: number, now: number) {
+  const first = leg?.list[0];
+  return Boolean(first && now - leg!.at < LEG_MAX_AGE_MS && Math.round(first.price) === Math.round(calendarPrice));
+}
+
+/** Solo los campos de cada vuelo que usa la web (el resto de la respuesta de Google no se publica). */
+function slimList(list: SerpItinerary[]): SnapshotLeg['list'] {
+  return list
+    .filter((it) => typeof it.price === 'number' && it.flights?.length)
+    .map((it) => ({
+      price: it.price!,
+      ...(it.total_duration != null ? { total_duration: it.total_duration } : {}),
+      ...(it.extensions?.length ? { extensions: it.extensions } : {}),
+      flights: it.flights.map((f) => ({
+        departure_airport: { id: f.departure_airport.id, time: f.departure_airport.time },
+        arrival_airport: { id: f.arrival_airport.id, time: f.arrival_airport.time },
+        ...(f.duration != null ? { duration: f.duration } : {}),
+        ...(f.airline ? { airline: f.airline } : {}),
+        ...(f.flight_number ? { flight_number: f.flight_number } : {}),
+      })),
+    }));
 }
 
 function dedupePairs(pairs: Array<[string, string, number]>) {

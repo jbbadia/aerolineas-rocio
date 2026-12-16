@@ -50,7 +50,7 @@ describe('Calendario de vuelta', () => {
   it('marca a la vista los precios guardados u orientativos (≈)', () => {
     const o = { ...opt('2027-01-12', 14, 13, undefined, 0), priceKind: 'cached' as const };
     render(<ReturnCalendar {...base} data={data([o])} onSelect={() => {}} />);
-    const b = screen.getByRole('button', { name: /Vuelta el 2027-01-12/ });
+    const b = screen.getByRole('button', { name: /Vuelta el [^,]+, 12 ene\b/ });
     expect(b.className).toContain('is-approx');
     expect(b).toHaveTextContent('≈');
     expect(b.getAttribute('aria-label')).toMatch(/guardado u orientativo/);
@@ -60,20 +60,20 @@ describe('Calendario de vuelta', () => {
     const onSelect = vi.fn();
     render(<ReturnCalendar {...base} data={data([opt('2027-01-12', 14, 13, undefined, 0), opt('2027-01-13', 14, 40, undefined, 4)])} onSelect={onSelect} />);
     expect(screen.getByLabelText('Ida el 2027-01-10')).toHaveTextContent('IDA');
-    const d12 = screen.getByRole('button', { name: /Vuelta el 2027-01-12/ });
+    const d12 = screen.getByRole('button', { name: /Vuelta el [^,]+, 12 ene\b/ });
     expect(d12).toHaveTextContent('13'); // solo la vuelta, no el total (27)
     expect(d12).toHaveTextContent('2 n'); // noches bajo el círculo
     expect(d12.className).toContain('tier-0');
-    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-13/ }).className).toContain('tier-4');
+    expect(screen.getByRole('button', { name: /Vuelta el [^,]+, 13 ene\b/ }).className).toContain('tier-4');
     fireEvent.click(d12);
     expect(onSelect).toHaveBeenCalledWith('2027-01-12');
     // Días anteriores a la ida: no se pueden elegir.
-    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-05/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Vuelta el [^,]+, 5 ene\b/ })).toBeDisabled();
   });
 
   it('si la fuente no separa ida y vuelta, muestra el total y lo indica', () => {
     render(<ReturnCalendar {...base} departPrice={null} data={data([opt('2027-01-12', null, null, 60)])} onSelect={() => {}} />);
-    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-12/ })).toHaveTextContent('60');
+    expect(screen.getByRole('button', { name: /Vuelta el [^,]+, 12 ene\b/ })).toHaveTextContent('60');
     expect(screen.getByText(/o total ida y vuelta/)).toBeInTheDocument();
   });
 
@@ -121,7 +121,7 @@ describe('ReturnCalendar: de dónde sale el precio del calendario', () => {
     fireEvent.click(screen.getByRole('button', { name: /3 noches/ }));
     expect(onSelect).toHaveBeenCalledWith('2027-01-17');
     // 5 noches queda fuera de la estancia 6–7: atenuado pero pulsable.
-    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-15/ })).toHaveClass('is-dim');
-    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-17/ })).not.toHaveClass('is-dim');
+    expect(screen.getByRole('button', { name: /Vuelta el [^,]+, 15 ene\b/ })).toHaveClass('is-dim');
+    expect(screen.getByRole('button', { name: /Vuelta el [^,]+, 17 ene\b/ })).not.toHaveClass('is-dim');
   });
 });
