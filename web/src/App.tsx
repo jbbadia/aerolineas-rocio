@@ -1,0 +1,302 @@
+import type { CabinClass, ProvidersResponse } from '@rocio/shared';
+import { FlexMode as FlexModeSchema, todayISO } from '@rocio/shared';
+import { useEffect, useMemo, useState } from 'react';
+import { KindBadge } from './components/KindBadge';
+import { PriceCalendar } from './components/PriceCalendar';
+import { Results } from './components/Results';
+import { ReturnCalendar } from './components/ReturnCalendar';
+import { SearchBar } from './components/SearchBar';
+import { Sources } from './components/Sources';
+import { api, type SearchParams } from './lib/api';
+import { addMonths, dateLong, money, nightsLabel } from './lib/format';
+import { externalSearches } from './lib/links';
+import { useAsync } from './lib/useAsync';
+
+const MAX_MONTHS_AHEAD = 11;
+
+/** Estado inicial: ruta principal VLC → IBZ, o lo que venga en la URL (búsquedas compartibles). */
+function initialState() {
+  const u = new URLSearchParams(window.location.search);
+  const iata = (v: string | null, d: string) => (v && /^[A-Za-z]{3}$/.test(v) ? v.toUpperCase() : d);
+  const flexParsed = FlexModeSchema.safeParse(u.get('flex'));
+  const thisMonth = todayISO().slice(0, 7);
+  const m = u.get('month');
+  const month = m && /^\d{4}-\d{2}$/.test(m) && m >= thisMonth && m <= addMonths(thisMonth, MAX_MONTHS_AHEAD) ? m : thisMonth;
+  const num = (k: string) => (u.get(k) != null && Number.isFinite(Number(u.get(k))) ? Number(u.get(k)) : undefined);
+  const params: SearchParams = {
+    origin: iata(u.get('from'), 'VLC'),
+    destination: iata(u.get('to'), 'IBZ'),
+    adults: Math.min(9, Math.max(1, num('adults') ?? 1)),
+    cabin: (['economy', 'premium_economy', 'business', 'first'].includes(u.get('cabin') ?? '') ? u.get('cabin') : 'economy') as CabinClass,
+    flex: flexParsed.success ? flexParsed.data : 'stay_2_3',
+    stayMin: num('stayMin'),
+    stayMax: num('stayMax'),
+  };
+  const depart = u.get('depart');
+  const ret = u.get('return');
+  return {
+    params,
+    month,
+    depart: depart && /^\d{4}-\d{2}-\d{2}$/.test(depart) ? depart : null,
+    ret: ret && /^\d{4}-\d{2}-\d{2}$/.test(ret) ? ret : null,
+  };
+}
+
+export default function App() {
+  const init = useMemo(initialState, []);
+  const [params, setParams] = useState<SearchParams>(init.params);
+  const [month, setMonth] = useState(init.month);
+  const [depart, setDepart] = useState<string | null>(init.depart);
+  const [ret, setRet] = useState<string | null>(init.ret);
+  const [showFlights, setShowFlights] = useState(Boolean(init.depart && init.ret));
+
+  const thisMonth = todayISO().slice(0, 7);
+  const validRoute = params.origin !== params.destination;
+  const paramsKey = JSON.stringify(params);
+
+  const calendar = useAsync((s) => api.calendar(params, month, s), [paramsKey, month], validRoute);
+  const returns = useAsync((s) => api.returns(params, depart!, s), [paramsKey, depart], validRoute && depart != null);
+  const offers = useAsync((s) => api.offers(params, depart!, ret!, s), [paramsKey, depart, ret], validRoute && showFlights && depart != null && ret != null);
+  // Se vuelve a pedir tras cada búsqueda para mostrar el cupo restante actualizado (no gasta cupo).
+  const providers = useAsync<ProvidersResponse>((s) => api.providers(s), [calendar.data?.generatedAt, offers.data?.generatedAt]);
+
+  // Sincroniza la URL para poder compartir/recargar la búsqueda.
+  useEffect(() => {
+    const u = new URLSearchParams({ from: params.origin, to: params.destination, month, flex: params.flex });
+    if (params.adults > 1) u.set('adults', String(params.adults));
+    if (params.cabin !== 'economy') u.set('cabin', params.cabin);
+    if (params.flex === 'custom') {
+      u.set('stayMin', String(params.stayMin ?? ''));
+      u.set('stayMax', String(params.stayMax ?? ''));
+    }
+    if (depart) u.set('depart', depart);
+    if (ret) u.set('return', ret);
+    window.history.replaceState(null, '', `?${u}`);
+  }, [params, month, depart, ret]);
+
+  const changeParams = (next: SearchParams) => {
+    setParams(next);
+    setDepart(null);
+    setRet(null);
+    setShowFlights(false);
+  };
+
+  // Paso 1: elegir la ida. El calendario pasa a mostrar los precios de la vuelta.
+  const selectDepart = (date: string) => {
+    setDepart(date);
+    setRet(null);
+    setShowFlights(false);
+  };
+
+  // Volver al paso 1 (calendario de idas), en el mes de la ida elegida.
+  const changeDepart = () => {
+    if (depart) setMonth(depart.slice(0, 7));
+    setDepart(null);
+    setRet(null);
+    setShowFlights(false);
+  };
+
+  // Solo datos de la consulta actual: nunca el precio de otra ida mientras carga la nueva.
+  const selectedReturn = returns.current?.options.find((o) => o.returnDate === ret) ?? null;
+  // Precio de la ida (igual para todas las vueltas cuando son dos billetes solo ida).
+  const departPrice =
+    returns.current?.options.find((o) => o.outbound)?.outbound ?? calendar.current?.days.find((d) => d.date === depart)?.outbound ?? null;
+  const demo = providers.data?.demoMode ?? calendar.current?.demo ?? false;
+
+  return (
+    <div className="app">
+      {demo && (
+        <div className="demo-banner" role="alert">
+          <strong>MODO DEMO</strong> — Los precios y vuelos son <strong>ficticios</strong>. Configura TRAVELPAYOUTS_TOKEN y/o SERPAPI_KEY en{' '}
+          <code>server/.env</code> para ver precios reales.
+        </div>
+      )}
+      <header className="topbar">
+        <div className="brand">
+          <img className="brand-img" src="/logo.jpg" alt="" width={720} height={480} />
+          <div>
+            <h1 className="sr-only">Aerolíneas Rocío</h1>
+            <p className="muted small">Encuentra la ida y vuelta más barata</p>
+          </div>
+        </div>
+        <ProviderPills data={providers.data} />
+      </header>
+
+      <main className="main">
+        <SearchBar value={params} onChange={changeParams} />
+        {!validRoute && (
+          <p className="state state-error" role="alert">
+            El origen y el destino deben ser distintos.
+          </p>
+        )}
+
+        <div className="layout">
+          <div className="col-main">
+            {depart ? (
+              <ReturnCalendar
+                month={month}
+                departDate={depart}
+                departPrice={departPrice}
+                data={returns.current}
+                loading={returns.loading}
+                error={returns.error}
+                selected={ret}
+                canGoPrev={month > depart.slice(0, 7)}
+                canGoNext={month < addMonths(depart.slice(0, 7), 1)}
+                onPrev={() => setMonth((m) => addMonths(m, -1))}
+                onNext={() => setMonth((m) => addMonths(m, 1))}
+                onSelect={(d) => {
+                  setRet(d);
+                  setShowFlights(false);
+                }}
+                onChangeDepart={changeDepart}
+                onRetry={returns.reload}
+              />
+            ) : (
+            <PriceCalendar
+              month={month}
+              data={calendar.current}
+              loading={calendar.loading}
+              error={calendar.error}
+              selectedDate={depart}
+              canGoPrev={month > thisMonth}
+              canGoNext={month < addMonths(thisMonth, MAX_MONTHS_AHEAD)}
+              onPrev={() => setMonth((m) => addMonths(m, -1))}
+              onNext={() => setMonth((m) => addMonths(m, 1))}
+              onSelect={selectDepart}
+              onRetry={calendar.reload}
+            />
+            )}
+            <Sources meta={depart ? returns.current : calendar.current} />
+          </div>
+
+          <div className="col-side">
+            {!depart ? (
+              <section className="card hint">
+                <h3>¿Cómo funciona?</h3>
+                <ol>
+                  <li>Pulsa un círculo del calendario para elegir el día de <strong>ida</strong>.</li>
+                  <li>Elige la <strong>vuelta</strong> entre las fechas propuestas.</li>
+                  <li>Consulta los <strong>vuelos concretos</strong> y reserva.</li>
+                </ol>
+                <p className="muted small">
+                  Cada círculo muestra el precio total ida y vuelta más bajo encontrado con salida ese día. Los colores se calculan comparando
+                  los precios del mes.
+                </p>
+              </section>
+            ) : (
+              <>
+                {!ret && (
+                  <section className="card hint">
+                    <h3>Ahora elige la vuelta</h3>
+                    <p>
+                      Ida el <strong>{dateLong(depart)}</strong>
+                      {departPrice && <> · {money(departPrice)}</>}.
+                    </p>
+                    <p className="muted small">El calendario muestra el precio de la vuelta de cada día. Pulsa uno para ver el total.</p>
+                  </section>
+                )}
+                {ret && (
+                  <section className="card summary" aria-live="polite">
+                    <div className="summary-route">
+                      <div>
+                        <span className="muted small">Ida</span>
+                        <strong>
+                          {params.origin} → {params.destination}
+                        </strong>
+                        <span>{dateLong(depart)}</span>
+                      </div>
+                      <div>
+                        <span className="muted small">Vuelta</span>
+                        <strong>
+                          {params.destination} → {params.origin}
+                        </strong>
+                        <span>{dateLong(ret)}</span>
+                      </div>
+                    </div>
+                    {selectedReturn?.outbound && selectedReturn.inbound && (
+                      <dl className="summary-breakdown">
+                        <div>
+                          <dt>Ida</dt>
+                          <dd>{money(selectedReturn.outbound)}</dd>
+                        </div>
+                        <div>
+                          <dt>+ Vuelta</dt>
+                          <dd>{money(selectedReturn.inbound)}</dd>
+                        </div>
+                      </dl>
+                    )}
+                    <div className="summary-price">
+                      <span className="muted small">
+                        Total · {selectedReturn ? nightsLabel(selectedReturn.nights) : ''} · {params.adults} {params.adults === 1 ? 'adulto' : 'adultos'} · desde
+                      </span>
+                      <strong>{returns.loading ? '…' : selectedReturn?.price ? money(selectedReturn.price) : 'Sin precio en calendario'}</strong>
+                      <KindBadge kind={selectedReturn?.priceKind ?? null} />
+                    </div>
+                    <button type="button" className="btn btn-primary btn-lg" onClick={() => (showFlights ? offers.reload() : setShowFlights(true))}>
+                      {showFlights ? 'Actualizar vuelos' : 'Ver vuelos'}
+                    </button>
+                    <div className="external">
+                      <span className="muted small">Buscar estas fechas también en:</span>
+                      <div className="external-links">
+                        {externalSearches({ origin: params.origin, destination: params.destination, depart, ret, adults: params.adults, cabin: params.cabin }).map(
+                          (l) => (
+                            <a key={l.id} className="btn btn-ghost" href={l.url} target="_blank" rel="noopener noreferrer" title={l.note}>
+                              {l.label} ↗
+                            </a>
+                          ),
+                        )}
+                      </div>
+                      <span className="muted small">Abre la web externa con tu búsqueda. No gasta cupo y funciona siempre.</span>
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+
+        {showFlights && depart && ret && <Results data={offers.current} loading={offers.loading} error={offers.error} onRetry={offers.reload} />}
+      </main>
+
+      <footer className="footer muted small">
+        Aerolíneas Rocío compara los precios que ofrecen las fuentes conectadas; no garantiza incluir todas las aerolíneas. Los precios pueden
+        cambiar hasta el momento de la reserva.
+      </footer>
+    </div>
+  );
+}
+
+function ProviderPills({ data }: { data: ProvidersResponse | null }) {
+  if (!data) return null;
+  const enabled = data.providers.filter((p) => p.enabled);
+  return (
+    <div className="pills" aria-label="Fuentes de datos activas">
+      {enabled.length === 0 && <span className="pill pill-off">Sin fuentes configuradas</span>}
+      {enabled.map((p) => (
+        <span key={p.id} className={`pill pill-${p.priceKind}`} title={p.notes}>
+          {p.label}
+          {p.quota && <QuotaText q={p.quota} />}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function QuotaText({ q }: { q: NonNullable<ProvidersResponse['providers'][number]['quota']> }) {
+  const out = q.monthlyLeft === 0 || q.dailyLeft === 0;
+  const parts = [q.monthlyLeft != null ? `${q.monthlyLeft} este mes` : null, `${q.dailyLeft}/${q.dailyBudget} hoy`].filter(Boolean);
+  return (
+    <span
+      className={`quota${out ? ' quota-out' : ''}`}
+      title={
+        out
+          ? 'Sin búsquedas gratuitas ahora: se muestran los últimos precios guardados y puedes abrir la búsqueda en Ryanair, Google Flights o Skyscanner.'
+          : 'Búsquedas gratuitas restantes'
+      }
+    >
+      {' · '}
+      {out ? 'sin cupo · precios guardados' : `quedan ${parts.join(' · ')}`}
+    </span>
+  );
+}

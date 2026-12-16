@@ -1,0 +1,76 @@
+import type { ReturnOption, ReturnsResponse } from '@rocio/shared';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { ReturnCalendar } from '../components/ReturnCalendar';
+
+const eur = (amount: number) => ({ amount, currency: 'EUR' });
+
+function opt(returnDate: string, out: number | null, back: number | null, total?: number): ReturnOption {
+  const t = total ?? (out != null && back != null ? out + back : null);
+  return {
+    returnDate,
+    nights: Number(returnDate.slice(8)) - 10,
+    price: t == null ? null : eur(t),
+    outbound: out == null ? null : eur(out),
+    inbound: back == null ? null : eur(back),
+    priceKind: t == null ? null : 'live',
+    provider: t == null ? null : 'serpapi',
+    tier: null,
+  };
+}
+
+function data(options: ReturnOption[]): ReturnsResponse {
+  return {
+    query: { origin: 'VLC', destination: 'IBZ', departDate: '2027-01-10', adults: 1, cabin: 'economy', currency: 'EUR', flex: 'custom', stayMin: 1, stayMax: 30 },
+    options,
+    thresholds: [],
+    sources: [],
+    warnings: [],
+    demo: false,
+    generatedAt: '2026-12-16T00:00:00Z',
+  };
+}
+
+const base = {
+  month: '2027-01',
+  departDate: '2027-01-10',
+  departPrice: eur(14),
+  loading: false,
+  error: null,
+  selected: null,
+  canGoPrev: false,
+  canGoNext: true,
+  onPrev: () => {},
+  onNext: () => {},
+  onChangeDepart: () => {},
+  onRetry: () => {},
+};
+
+describe('Calendario de vuelta', () => {
+  it('cada día muestra el precio de la VUELTA, marca la ida y deja elegir', () => {
+    const onSelect = vi.fn();
+    render(<ReturnCalendar {...base} data={data([opt('2027-01-12', 14, 13), opt('2027-01-13', 14, 40)])} onSelect={onSelect} />);
+    expect(screen.getByLabelText('Ida el 2027-01-10')).toHaveTextContent('IDA');
+    const d12 = screen.getByRole('button', { name: /Vuelta el 2027-01-12/ });
+    expect(d12).toHaveTextContent('13'); // solo la vuelta, no el total (27)
+    expect(d12.className).toContain('tier-0');
+    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-13/ }).className).toContain('tier-4');
+    fireEvent.click(d12);
+    expect(onSelect).toHaveBeenCalledWith('2027-01-12');
+    // Días anteriores a la ida: no se pueden elegir.
+    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-05/ })).toBeDisabled();
+  });
+
+  it('si la fuente no separa ida y vuelta, muestra el total y lo indica', () => {
+    render(<ReturnCalendar {...base} departPrice={null} data={data([opt('2027-01-12', null, null, 60)])} onSelect={() => {}} />);
+    expect(screen.getByRole('button', { name: /Vuelta el 2027-01-12/ })).toHaveTextContent('60');
+    expect(screen.getByText(/o total ida y vuelta/)).toBeInTheDocument();
+  });
+
+  it('botón para cambiar la ida', () => {
+    const onChangeDepart = vi.fn();
+    render(<ReturnCalendar {...base} data={data([])} onSelect={() => {}} onChangeDepart={onChangeDepart} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar ida' }));
+    expect(onChangeDepart).toHaveBeenCalled();
+  });
+});

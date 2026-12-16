@@ -1,0 +1,268 @@
+/**
+ * Contratos frontend ↔ backend de Aerolíneas Rocío.
+ *
+ * Regla de oro: TODO precio que viaja por estos contratos es el precio TOTAL
+ * de ida + vuelta para el número de pasajeros indicado, en la moneda indicada.
+ * Nunca se mezcla un precio "solo ida" con uno de ida y vuelta.
+ */
+import { z } from 'zod';
+
+export const IATA = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z]{3}$/, 'Código IATA de 3 letras');
+
+/** Fecha YYYY-MM-DD que además existe en el calendario (rechaza 2026-02-31). */
+export const ISODate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha YYYY-MM-DD')
+  .refine((s) => {
+    const d = new Date(`${s}T00:00:00Z`);
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+  }, 'Fecha inexistente');
+export const ISOMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mes YYYY-MM');
+
+export const CabinClass = z.enum(['economy', 'premium_economy', 'business', 'first']);
+export type CabinClass = z.infer<typeof CabinClass>;
+
+/** Modos de fechas flexibles. Cada uno se traduce en un rango de noches. */
+export const FlexMode = z.enum(['any', 'weekend', 'stay_2_3', 'stay_4_5', 'stay_6_7', 'custom']);
+export type FlexMode = z.infer<typeof FlexMode>;
+
+export const STAY_PRESETS: Record<Exclude<FlexMode, 'custom'>, { min: number; max: number; label: string }> = {
+  any: { min: 1, max: 14, label: 'Cualquier día del mes' },
+  weekend: { min: 1, max: 3, label: 'Fin de semana' },
+  stay_2_3: { min: 2, max: 3, label: 'Estancia de 2-3 días' },
+  stay_4_5: { min: 4, max: 5, label: 'Estancia de 4-5 días' },
+  stay_6_7: { min: 6, max: 7, label: 'Estancia de 6-7 días' },
+};
+
+// ---------------------------------------------------------------------------
+// Peticiones
+// ---------------------------------------------------------------------------
+
+const BaseSearch = z.object({
+  origin: IATA,
+  destination: IATA,
+  adults: z.coerce.number().int().min(1).max(9).default(1),
+  cabin: CabinClass.default('economy'),
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/)
+    .default('EUR'),
+});
+
+const refineRoute = <T extends { origin: string; destination: string }>(v: T) => v.origin !== v.destination;
+const routeMsg = { message: 'Origen y destino deben ser distintos', path: ['destination'] };
+
+export const CalendarQuery = BaseSearch.extend({
+  month: ISOMonth,
+  flex: FlexMode.default('any'),
+  stayMin: z.coerce.number().int().min(0).max(30).optional(),
+  stayMax: z.coerce.number().int().min(0).max(30).optional(),
+}).refine(refineRoute, routeMsg);
+export type CalendarQuery = z.infer<typeof CalendarQuery>;
+
+export const ReturnsQuery = BaseSearch.extend({
+  departDate: ISODate,
+  flex: FlexMode.default('any'),
+  stayMin: z.coerce.number().int().min(0).max(30).optional(),
+  stayMax: z.coerce.number().int().min(0).max(30).optional(),
+}).refine(refineRoute, routeMsg);
+export type ReturnsQuery = z.infer<typeof ReturnsQuery>;
+
+export const OffersQuery = BaseSearch.extend({
+  departDate: ISODate,
+  returnDate: ISODate,
+})
+  .refine(refineRoute, routeMsg)
+  .refine((v) => v.returnDate >= v.departDate, {
+    message: 'La vuelta no puede ser anterior a la ida',
+    path: ['returnDate'],
+  });
+export type OffersQuery = z.infer<typeof OffersQuery>;
+
+// ---------------------------------------------------------------------------
+// Modelos de dominio
+// ---------------------------------------------------------------------------
+
+export interface Money {
+  amount: number;
+  currency: string;
+}
+
+export interface Segment {
+  carrier: string; // código IATA de la aerolínea (p.ej. "VY")
+  carrierName: string;
+  /** "VY1234". null si la fuente no lo proporciona. */
+  flightNumber: string | null;
+  from: string;
+  to: string;
+  /** Hora local del aeropuerto, sin zona: "2026-06-10T07:35" */
+  departAt: string;
+  /** null si la fuente no lo proporciona (nunca se inventa). */
+  arriveAt: string | null;
+  durationMin: number | null;
+}
+
+/**
+ * Un trayecto (ida o vuelta). `detail: 'summary'` indica que la fuente solo da
+ * un resumen (hora de salida, escalas, duración) y no el detalle por segmento.
+ */
+export interface Leg {
+  from: string;
+  to: string;
+  segments: Segment[];
+  departAt: string;
+  arriveAt: string | null;
+  durationMin: number | null;
+  stops: number;
+  carriers: string[];
+  detail: 'full' | 'summary';
+}
+
+export interface Baggage {
+  cabinBags: number | null; // equipaje de mano grande incluido
+  checkedBags: number | null; // maletas facturadas incluidas
+}
+
+export type PriceKind =
+  /** Precio confirmado por una búsqueda en vivo del proveedor. */
+  | 'live'
+  /** Precio encontrado recientemente por otros usuarios (caché del proveedor). Puede haber cambiado. */
+  | 'cached'
+  /** Precio inventado para desarrollo. NUNCA es real. */
+  | 'demo';
+
+export interface RoundTripOffer {
+  id: string;
+  /** Proveedor que aportó el precio más bajo. */
+  provider: string;
+  /** Otros proveedores que devolvieron el mismo itinerario (tras deduplicar). */
+  alsoFoundIn: string[];
+  outbound: Leg;
+  inbound: Leg;
+  /** Precio TOTAL ida + vuelta para todos los pasajeros. */
+  price: Money;
+  passengers: number;
+  priceKind: PriceKind;
+  baggage: Baggage | null;
+  /** Enlace de reserva (del billete de ida si `separateTickets`). */
+  bookingUrl: string | null;
+  /**
+   * true = dos billetes solo ida que se compran por separado (lo habitual en
+   * low-cost como Ryanair o Vueling). El precio es la suma de ambos.
+   */
+  separateTickets: boolean;
+  /** Enlace para reservar la vuelta cuando `separateTickets`. */
+  inboundBookingUrl: string | null;
+  /** true si ida y vuelta las operan aerolíneas distintas. */
+  mixedCarriers: boolean;
+  carriers: string[];
+  fetchedAt: string;
+}
+
+export interface CalendarDay {
+  date: string; // fecha de ida
+  /** Precio total ida y vuelta más bajo con salida ese día (para la estancia pedida). */
+  price: Money | null;
+  bestReturnDate: string | null;
+  priceKind: PriceKind | null;
+  provider: string | null;
+  /** 0 = verde oscuro … 4 = rojo. null = gris (sin datos). */
+  tier: PriceTier | null;
+  /** Parte de la ida en ese total, si la fuente da el desglose (billetes solo ida). */
+  outbound?: Money | null;
+}
+
+export type PriceTier = 0 | 1 | 2 | 3 | 4;
+
+export interface ReturnOption {
+  returnDate: string;
+  nights: number;
+  /** Total ida y vuelta (todos los pasajeros). */
+  price: Money | null;
+  /** Desglose del total, si la fuente lo da (billetes solo ida). Si no, null: es un billete ida y vuelta. */
+  outbound?: Money | null;
+  inbound?: Money | null;
+  priceKind: PriceKind | null;
+  provider: string | null;
+  tier: PriceTier | null;
+}
+
+export interface SourceReport {
+  provider: string;
+  label: string;
+  ok: boolean;
+  /** Número de resultados que aportó. */
+  count: number;
+  ms: number;
+  error?: string;
+  fromCache?: boolean;
+}
+
+export interface ResponseMeta {
+  sources: SourceReport[];
+  warnings: string[];
+  demo: boolean;
+  generatedAt: string;
+}
+
+export interface CalendarResponse extends ResponseMeta {
+  query: CalendarQuery;
+  stay: { min: number; max: number };
+  days: CalendarDay[];
+  /** Límites usados para los colores: [t1, t2, t3, t4]. */
+  thresholds: number[];
+}
+
+export interface ReturnsResponse extends ResponseMeta {
+  query: ReturnsQuery;
+  options: ReturnOption[];
+  thresholds: number[];
+}
+
+export interface OffersResponse extends ResponseMeta {
+  query: OffersQuery;
+  offers: RoundTripOffer[];
+}
+
+export interface ProviderInfo {
+  id: string;
+  label: string;
+  configured: boolean;
+  enabled: boolean;
+  capabilities: { calendar: boolean; offers: boolean };
+  priceKind: PriceKind;
+  notes: string;
+  /** Cupo gratuito de la fuente (solo las que tienen cupo, p. ej. SerpApi). */
+  quota?: ProviderQuota;
+}
+
+export interface ProviderQuota {
+  /** Búsquedas que quedan este mes (null = desconocido). */
+  monthlyLeft: number | null;
+  /** Búsquedas que quedan hoy según el límite diario de la app. */
+  dailyLeft: number;
+  dailyBudget: number;
+}
+
+export interface ProvidersResponse {
+  providers: ProviderInfo[];
+  demoMode: boolean;
+}
+
+export interface Airport {
+  iata: string;
+  name: string;
+  city: string;
+  country: string;
+}
+
+export interface ApiError {
+  error: string;
+  details?: unknown;
+}

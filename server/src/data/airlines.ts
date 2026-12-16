@@ -1,0 +1,45 @@
+/** Nombres de aerolíneas por código IATA (para mostrar cuando la fuente solo da el código). */
+const AIRLINES: Record<string, string> = {
+  VY: 'Vueling',
+  FR: 'Ryanair',
+  IB: 'Iberia',
+  I2: 'Iberia Express',
+  YW: 'Air Nostrum (Iberia Regional)',
+  UX: 'Air Europa',
+  NT: 'Binter',
+  V7: 'Volotea',
+  U2: 'easyJet',
+  EC: 'easyJet Europe',
+  EJU: 'easyJet Europe',
+  W6: 'Wizz Air',
+  W4: 'Wizz Air Malta',
+  TO: 'Transavia France',
+  HV: 'Transavia',
+  LH: 'Lufthansa',
+  EW: 'Eurowings',
+  DE: 'Condor',
+  AF: 'Air France',
+  KL: 'KLM',
+  BA: 'British Airways',
+  LS: 'Jet2',
+  TP: 'TAP Air Portugal',
+  AZ: 'ITA Airways',
+  LX: 'Swiss',
+  SK: 'SAS',
+  DY: 'Norwegian',
+  D8: 'Norwegian',
+  TK: 'Turkish Airlines',
+  PC: 'Pegasus',
+  SN: 'Brussels Airlines',
+  OS: 'Austrian',
+  EI: 'Aer Lingus',
+  RK: 'Ryanair UK',
+  AL: 'Malta Air',
+  '4Y': 'Discover Airlines',
+  X3: 'TUI fly',
+};
+
+export function airlineName(code: string | null | undefined, fallback?: string): string {
+  if (!code) return fallback ?? 'Aerolínea desconocida';
+  return AIRLINES[code.toUpperCase()] ?? fallback ?? code.toUpperCase();
+}

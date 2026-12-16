@@ -1,0 +1,383 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { OffersQuery } from '@rocio/shared';
+import { buildLink, monthsBetween, TravelpayoutsProvider } from '../src/providers/travelpayouts.ts';
+import { parseBaggage, SerpApiProvider } from '../src/providers/serpapi.ts';
+import { ProviderRegistry } from '../src/providers/registry.ts';
+import { DemoProvider } from '../src/providers/demo.ts';
+import { DuffelProvider } from '../src/providers/duffel.ts';
+import { mockFetch } from './helpers.ts';
+import { JsonStore } from '../src/lib/store.ts';
+
+const ctx = { signal: new AbortController().signal };
+let restore: (() => void) | null = null;
+afterEach(() => restore?.());
+
+const q = OffersQuery.parse({ origin: 'VLC', destination: 'IBZ', departDate: '2027-06-10', returnDate: '2027-06-13' });
+
+describe('Travelpayouts', () => {
+  const tp = new TravelpayoutsProvider({ token: 'tok', marker: '12345', market: 'es' }, 2000);
+
+  it('envía el token en cabecera (no en la URL) y pide ida y vuelta', async () => {
+    let headers: Headers | null = null;
+    const m = mockFetch((url, init) => {
+      headers = new Headers(init?.headers);
+      if (url.pathname.includes('month-matrix')) return { success: true, data: [] };
+      return { success: true, data: [] };
+    });
+    restore = m.restore;
+    await tp.getDatePairs(
+      { origin: 'VLC', destination: 'IBZ', departFrom: '2027-06-01', departTo: '2027-06-30', stayMin: 2, stayMax: 3, currency: 'EUR', adults: 1, cabin: 'economy' },
+      ctx,
+    );
+    const pfd = m.calls.find((u) => u.pathname.includes('prices_for_dates'))!;
+    expect(pfd.searchParams.get('one_way')).toBe('false');
+    expect(pfd.searchParams.get('token')).toBeNull();
+    expect(headers!.get('x-access-token')).toBe('tok');
+    // estancias que cruzan de mes ⇒ también consulta vueltas del mes siguiente
+    expect(m.calls.filter((u) => u.pathname.includes('prices_for_dates')).map((u) => u.searchParams.get('return_at'))).toEqual([
+      '2027-06',
+      '2027-07',
+    ]);
+  });
+
+  it('filtra por estancia, descarta billetes solo ida y no usa month-matrix (pares no verificables)', async () => {
+    const m = mockFetch(() => ({
+            success: true,
+            currency: 'eur',
+            data: [
+              { origin: 'VLC', destination: 'IBZ', price: 55, departure_at: '2027-06-10T07:35:00+02:00', return_at: '2027-06-13T20:00:00+02:00' },
+              { origin: 'VLC', destination: 'IBZ', price: 30, departure_at: '2027-06-10T07:35:00+02:00', return_at: null },
+              { origin: 'VLC', destination: 'IBZ', price: 20, departure_at: '2027-06-10T07:35:00+02:00', return_at: '2027-06-25T20:00:00+02:00' },
+            ],
+          }));
+    restore = m.restore;
+    const pairs = await tp.getDatePairs(
+      { origin: 'VLC', destination: 'IBZ', departFrom: '2027-06-01', departTo: '2027-06-30', stayMin: 2, stayMax: 3, currency: 'EUR', adults: 1, cabin: 'economy' },
+      ctx,
+    );
+    const keys = pairs.map((p) => `${p.departDate}>${p.returnDate}:${p.pricePerPax.amount}`).sort();
+    expect([...new Set(keys)]).toEqual(['2027-06-10>2027-06-13:55']);
+    expect(pairs.every((p) => p.priceKind === 'cached')).toBe(true);
+    expect(m.calls.some((u) => u.pathname.includes('month-matrix'))).toBe(false);
+  });
+
+  it('rechaza precios en una moneda distinta de la pedida', async () => {
+    restore = mockFetch(() => ({ success: true, currency: 'usd', data: [] })).restore;
+    await expect(
+      tp.searchOffers({ ...q, currency: 'EUR' }, ctx),
+    ).rejects.toThrow(/USD/);
+  });
+
+  it('solo clase turista: business no devuelve tarifas turista ni llama a la API', async () => {
+    const m = mockFetch(() => ({ success: true, data: [] }));
+    restore = m.restore;
+    expect(await tp.searchOffers({ ...q, cabin: 'business' }, ctx)).toEqual([]);
+    expect(m.calls).toHaveLength(0);
+  });
+
+  it('convierte un billete en oferta sin inventar datos', () => {
+    const offer = tp.toOffer(
+      {
+        origin: 'VLC',
+        destination: 'IBZ',
+        price: 48,
+        airline: 'VY',
+        flight_number: 1234,
+        departure_at: '2027-06-10T07:35:00+02:00',
+        return_at: '2027-06-13T20:00:00+02:00',
+        transfers: 0,
+        return_transfers: 0,
+        duration_to: 55,
+        duration_back: 50,
+        link: '/search/VLC1006IBZ13061?t=abc',
+      },
+      { ...q, adults: 2 },
+      'now',
+      0,
+    );
+    expect(offer.price.amount).toBe(96); // 2 pasajeros × 48
+    expect(offer.outbound.segments[0].flightNumber).toBe('VY1234');
+    expect(offer.outbound.arriveAt).toBe('2027-06-10T08:30');
+    expect(offer.inbound.segments[0].flightNumber).toBeNull();
+    expect(offer.inbound.detail).toBe('summary');
+    expect(offer.bookingUrl).toContain('marker=12345');
+    expect(offer.baggage).toBeNull();
+    expect(offer.priceKind).toBe('cached');
+  });
+
+  it('rechaza enlaces de reserva fuera de aviasales.com o sin https', () => {
+    expect(() => buildLink('https://evil.example/x', null)).toThrow();
+    expect(() => buildLink('http://www.aviasales.com/x', null)).toThrow();
+    expect(buildLink('/search/X', 'm')).toBe('https://www.aviasales.com/search/X?marker=m');
+  });
+
+  it('monthsBetween', () => {
+    expect(monthsBetween('2027-11-20', '2028-01-03')).toEqual(['2027-11', '2027-12', '2028-01']);
+  });
+});
+
+describe('SerpApi (Google Flights)', () => {
+  const serp = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 }, 2000);
+
+  /** Simula Google Flights solo ida: VLC→IBZ e IBZ→VLC con varios vuelos. */
+  const oneWayMock = (urlOut = 'https://www.google.com/travel/flights?out', urlIn = 'https://www.google.com/travel/flights?in') =>
+    mockFetch((url) => {
+      if (url.searchParams.get('engine') !== 'google_flights') throw new Error('engine inesperado');
+      expect(url.searchParams.get('type')).toBe('2');
+      return url.searchParams.get('departure_id') === 'VLC'
+        ? {
+            search_metadata: { google_flights_url: urlOut },
+            best_flights: [
+              { flights: [flight('FR 111', 'VLC', 'IBZ', '2027-06-10 10:00', '2027-06-10 10:55', 'Ryanair')], total_duration: 55, price: 14 },
+              { flights: [flight('VY 1234', 'VLC', 'IBZ', '2027-06-10 07:35', '2027-06-10 08:30', 'Vueling')], total_duration: 55, price: 30 },
+            ],
+          }
+        : {
+            search_metadata: { google_flights_url: urlIn },
+            other_flights: [
+              { flights: [flight('VY 999', 'IBZ', 'VLC', '2027-06-13 20:00', '2027-06-13 20:50', 'Vueling')], total_duration: 50, price: 13 },
+            ],
+          };
+    });
+
+  it('vuelos: 2 búsquedas solo ida combinadas; total = ida + vuelta; dos enlaces de reserva', async () => {
+    const m = oneWayMock();
+    restore = m.restore;
+    const offers = await serp.searchOffers(q, ctx);
+    expect(m.calls).toHaveLength(2);
+    expect(offers).toHaveLength(2); // 2 idas × 1 vuelta
+    const fr = offers.find((o) => o.outbound.segments[0].flightNumber === 'FR111')!;
+    expect(fr.price.amount).toBe(27);
+    expect(fr.separateTickets).toBe(true);
+    expect(fr.mixedCarriers).toBe(true); // Ryanair ida + Vueling vuelta
+    expect(fr.bookingUrl).toContain('?out');
+    expect(fr.inboundBookingUrl).toContain('?in');
+    expect(fr.inbound.departAt).toBe('2027-06-13T20:00');
+    expect(JSON.stringify(offers)).not.toContain('secret');
+  });
+
+  it('vuelos con 2 pasajeros: busca con 1 adulto y multiplica el precio por persona', async () => {
+    const m = oneWayMock();
+    restore = m.restore;
+    const offers = await serp.searchOffers({ ...q, adults: 2 }, ctx);
+    for (const u of m.calls) expect(u.searchParams.get('adults')).toBe('1');
+    const fr = offers.find((o) => o.outbound.segments[0].flightNumber === 'FR111')!;
+    expect(fr.price.amount).toBe(54);
+    expect(fr.passengers).toBe(2);
+  });
+
+  const pairReq = (departFrom: string, departTo: string) =>
+    ({ origin: 'VLC', destination: 'IBZ', departFrom, departTo, stayMin: 1, stayMax: 3, currency: 'EUR', adults: 1, cabin: 'economy' }) as const;
+
+  it('calendario: 1 búsqueda por sentido (ventana mañana→+59 días) reutilizada entre meses', async () => {
+    const cal = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 }, 2000, { today: () => '2027-06-01' });
+    const m = mockFetch((url) => {
+      expect(url.searchParams.get('engine')).toBe('google_flights_calendar');
+      expect(url.searchParams.get('type')).toBe('2');
+      return url.searchParams.get('departure_id') === 'VLC'
+        ? { prices: [{ outbound_date: '2027-06-10', price: 14 }, { outbound_date: '2027-06-11', price: 20 }, { outbound_date: '2027-07-02', price: 9 }] }
+        : { prices: [{ outbound_date: '2027-06-12', price: 13 }, { outbound_date: '2027-06-13', price: 40 }, { outbound_date: '2027-07-04', price: 10 }] };
+    });
+    restore = m.restore;
+    const pairs = await cal.getDatePairs(pairReq('2027-06-10', '2027-06-11'), ctx);
+    expect(m.calls).toHaveLength(2);
+    for (const u of m.calls) {
+      expect([u.searchParams.get('date_range_start'), u.searchParams.get('date_range_end')]).toEqual(['2027-06-02', '2027-07-31']);
+    }
+    const keys = pairs.map((p) => `${p.departDate}>${p.returnDate}:${p.pricePerPax.amount}`).sort();
+    expect(keys).toEqual(['2027-06-10>2027-06-12:27', '2027-06-10>2027-06-13:54', '2027-06-11>2027-06-12:33', '2027-06-11>2027-06-13:60']);
+
+    // Otro mes dentro de la ventana: sin búsquedas nuevas.
+    const july = await cal.getDatePairs(pairReq('2027-07-01', '2027-07-31'), ctx);
+    expect(m.calls).toHaveLength(2);
+    expect(july.map((p) => `${p.departDate}>${p.returnDate}`)).toEqual(['2027-07-02>2027-07-04']);
+
+    // Fuera de la ventana: ninguna búsqueda (no se gasta cuota en vano).
+    expect(await cal.getDatePairs(pairReq('2027-09-01', '2027-09-30'), ctx)).toEqual([]);
+    expect(m.calls).toHaveLength(2);
+  });
+
+  it('calendario: si Google dice "sin resultados" reintenta una vez sin caché', async () => {
+    const cal = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 }, 2000, { today: () => '2027-06-01' });
+    const m = mockFetch((url) =>
+      url.searchParams.get('no_cache') === 'true'
+        ? { prices: [{ outbound_date: '2027-06-10', price: 14 }] }
+        : { error: "Google Flights Calendar hasn't returned any results for this query." },
+    );
+    restore = m.restore;
+    await cal.getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx);
+    expect(m.calls).toHaveLength(4); // 2 sentidos × (normal + no_cache)
+    expect(m.calls.filter((u) => u.searchParams.get('no_cache') === 'true')).toHaveLength(2);
+  });
+
+  it('calendario: si Google sigue sin responder es un fallo reintentable, no "sin precios"', async () => {
+    const cal = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 }, 2000, { today: () => '2027-06-01' });
+    const m = mockFetch(() => ({ error: "Google Flights Calendar hasn't returned any results for this query." }));
+    restore = m.restore;
+    await expect(cal.getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx)).rejects.toThrow(/Reintenta/);
+  });
+
+  describe('respaldo si se agota el cupo', () => {
+    const cfg = { key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 };
+    const outOfSearches = () => mockFetch(() => ({ error: 'Your account has run out of searches.' }));
+
+    it('vuelos: sin cupo se muestran los últimos guardados, marcados como guardados', async () => {
+      const store = new JsonStore(null);
+      const a = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' });
+      let m = oneWayMock();
+      restore = m.restore;
+      const fresh = await a.searchOffers(q, ctx);
+      expect(fresh.every((o) => o.priceKind === 'live')).toBe(true);
+      restore();
+
+      m = outOfSearches();
+      restore = m.restore;
+      const b = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' }); // p. ej. tras reiniciar
+      const old = await b.searchOffers(q, ctx);
+      expect(old).toHaveLength(fresh.length);
+      expect(old.every((o) => o.priceKind === 'cached')).toBe(true);
+      expect(old[0].bookingUrl).toContain('?out');
+      // Ya sabe que no hay cupo: no vuelve a gastar llamadas.
+      const before = m.calls.length;
+      await b.searchOffers(q, ctx);
+      expect(m.calls.length).toBe(before);
+      expect(b.quota().monthlyLeft).toBe(0);
+    });
+
+    it('calendario: sin cupo usa el último calendario guardado (solo fechas futuras)', async () => {
+      const store = new JsonStore(null);
+      const old = Date.now() - 13 * 3_600_000; // guardado hace 13 h: ya no cuenta como reciente
+      store.set('serp:cal:VLC-IBZ-economy-EUR', { '2027-06-03': 10, '2027-06-10': 14 }, old);
+      store.set('serp:cal:IBZ-VLC-economy-EUR', { '2027-06-05': 11, '2027-06-12': 13 }, old);
+      const m = outOfSearches();
+      restore = m.restore;
+      const b = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-04' });
+      const pairs = await b.getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx);
+      expect(m.calls.length).toBeGreaterThan(0); // intentó en vivo primero
+      expect(pairs.map((p) => `${p.departDate}>${p.returnDate}:${p.priceKind}`)).toEqual(['2027-06-10>2027-06-12:cached']);
+      expect(pairs[0].savedAt).toBe(new Date(old).toISOString());
+    });
+
+    it('tras reiniciar reutiliza el calendario guardado si tiene menos de 12 h (no gasta cupo)', async () => {
+      const store = new JsonStore(null);
+      let m = mockFetch((url) =>
+        url.searchParams.get('departure_id') === 'VLC'
+          ? { prices: [{ outbound_date: '2027-06-10', price: 14 }] }
+          : { prices: [{ outbound_date: '2027-06-12', price: 13 }] },
+      );
+      restore = m.restore;
+      await new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' }).getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx);
+      expect(m.calls).toHaveLength(2);
+      restore();
+      m = mockFetch(() => {
+        throw new Error('no debería llamar');
+      });
+      restore = m.restore;
+      const pairs = await new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' }).getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx);
+      expect(m.calls).toHaveLength(0);
+      expect(pairs.map((p) => `${p.departDate}>${p.returnDate}:${p.priceKind}`)).toEqual(['2027-06-10>2027-06-12:live']);
+    });
+
+    it('sin nada guardado, el error llega tal cual', async () => {
+      const m = outOfSearches();
+      restore = m.restore;
+      const c = new SerpApiProvider(cfg, 2000, { store: new JsonStore(null) });
+      await expect(c.searchOffers(q, ctx)).rejects.toThrow(/Cupo mensual/);
+    });
+
+    it('el contador diario sobrevive a un reinicio', async () => {
+      const store = new JsonStore(null);
+      const tiny = { ...cfg, dailyBudget: 2 };
+      const m = oneWayMock();
+      restore = m.restore;
+      await new SerpApiProvider(tiny, 2000, { store }).searchOffers({ ...q, departDate: '2099-01-01', returnDate: '2099-01-03' }, ctx);
+      expect(new SerpApiProvider(tiny, 2000, { store }).quota().dailyLeft).toBe(0);
+    });
+
+    it('consulta del cupo mensual (account.json, gratis)', async () => {
+      const m = mockFetch((url) => {
+        expect(url.pathname).toBe('/account.json');
+        return { plan_searches_left: 42 };
+      });
+      restore = m.restore;
+      const c = new SerpApiProvider(cfg, 2000);
+      expect(await c.refreshQuota()).toBe(42);
+      expect(c.quota()).toEqual({ monthlyLeft: 42, dailyLeft: 100, dailyBudget: 100 });
+    });
+  });
+
+  it('respeta el presupuesto diario de búsquedas (protege la cuota gratuita)', async () => {
+    const tiny = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 2 }, 2000);
+    const m = oneWayMock();
+    restore = m.restore;
+    await tiny.searchOffers(q, ctx);
+    expect(m.calls).toHaveLength(2);
+    await expect(tiny.searchOffers(q, ctx)).rejects.toThrow(/Cupo diario/);
+    expect(m.calls).toHaveLength(2);
+  });
+
+  it('solo acepta enlaces https de www.google.<tld>/travel/', async () => {
+    const urls = [
+      ['https://www.google.com/travel/flights?x', true],
+      ['https://www.google.es/travel/flights?x', true],
+      ['https://google.evil.com/travel/flights', false],
+      ['https://www.google.com.attacker.io/travel/', false],
+      ['http://www.google.com/travel/flights', false],
+    ] as const;
+    for (const [u, ok] of urls) {
+      restore?.();
+      restore = oneWayMock(u, u).restore;
+      const [offer] = await serp.searchOffers(q, ctx);
+      expect(offer.bookingUrl !== null, u).toBe(ok);
+      expect(offer.inboundBookingUrl !== null, u).toBe(ok);
+    }
+  });
+  const flight = (num: string, from: string, to: string, dep: string, arr: string, airline: string) => ({
+    departure_airport: { id: from, time: dep },
+    arrival_airport: { id: to, time: arr },
+    duration: 55,
+    airline,
+    flight_number: num,
+  });
+
+  it('"sin resultados" no es un error', async () => {
+    restore = mockFetch(() => ({ error: "Google Flights hasn't returned any results for this query." })).restore;
+    expect(await serp.searchOffers(q, ctx)).toEqual([]);
+  });
+
+  it('el equipaje solo se informa si la fuente lo dice', () => {
+    expect(parseBaggage([])).toBeNull();
+    expect(parseBaggage(['Average legroom (29 in)'])).toBeNull();
+    expect(parseBaggage(['1 checked bag included'])).toEqual({ cabinBags: null, checkedBags: 1 });
+  });
+});
+
+describe('Registro de proveedores', () => {
+  const tp = new TravelpayoutsProvider({ token: 'tok', marker: null, market: 'es' }, 2000);
+  const tpOff = new TravelpayoutsProvider({ token: null, marker: null, market: 'es' }, 2000);
+
+  it('DEMO solo si no hay proveedores reales (auto)', () => {
+    expect(new ProviderRegistry([tpOff, new DemoProvider()], 'auto').demoActive).toBe(true);
+    expect(new ProviderRegistry([tp, new DemoProvider()], 'auto').demoActive).toBe(false);
+  });
+
+  it('nunca mezcla DEMO con proveedores reales', () => {
+    const forced = new ProviderRegistry([tp, new DemoProvider()], 'on');
+    expect(forced.active().map((p) => p.id)).toEqual(['demo']);
+    const real = new ProviderRegistry([tp, new DemoProvider()], 'auto');
+    expect(real.active().map((p) => p.id)).toEqual(['travelpayouts']);
+  });
+
+  it('DEMO_MODE=off sin proveedores ⇒ nada activo (no inventa)', () => {
+    expect(new ProviderRegistry([tpOff, new DemoProvider()], 'off').active()).toEqual([]);
+  });
+
+  it('Duffel con token de pruebas (aerolínea ficticia) no cuenta como fuente real', () => {
+    const test = new DuffelProvider({ token: 'duffel_test_abc', enabled: true }, 2000);
+    const live = new DuffelProvider({ token: 'duffel_live_abc', enabled: true }, 2000);
+    expect(test.isConfigured()).toBe(false);
+    expect(live.isConfigured()).toBe(true);
+    const reg = new ProviderRegistry([test, tp, new DemoProvider()], 'auto');
+    expect(reg.active().map((p) => p.id)).toEqual(['travelpayouts']);
+  });
+});

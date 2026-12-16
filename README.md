@@ -1,0 +1,118 @@
+# ✈️ Aerolíneas Rocío
+
+Comparador de vuelos **de ida y vuelta** con un **calendario visual de precios**. Cada día es un círculo cuyo color va del verde oscuro (precio excepcional) al rojo (muy caro), según los precios encontrados ese mes. La ruta principal es **Valencia (VLC) ↔ Ibiza (IBZ)**, pero sirve para cualquier ruta.
+
+## Puesta en marcha
+
+Requisitos: **Node.js 22 o superior** (probado con Node 26) y npm.
+
+```bash
+npm install
+cp server/.env.example server/.env      # y rellena tus claves (ver abajo)
+
+# Desarrollo: API en :8787 + web en :5173 con recarga en caliente
+npm run dev
+# → abre http://localhost:5173
+
+# Producción: compila la web y la sirve el propio backend en :8787
+npm run build
+npm start
+# → abre http://localhost:8787
+```
+
+Sin claves, la aplicación arranca en **MODO DEMO**: un aviso fijo, la etiqueta DEMO en cada precio, aerolíneas ficticias y ningún enlace de reserva. Sirve para probar la interfaz, **no son precios reales**.
+
+## Configurar las fuentes de datos reales (gratis)
+
+La forma más fácil es el asistente:
+
+```bash
+npm run setup
+```
+
+1. Abre las páginas de alta gratuita.
+2. Te pide las claves.
+3. Las comprueba contra las APIs reales sin gastar cuota.
+4. Las guarda en `server/.env`.
+
+Todas las claves van en `server/.env` y **nunca llegan al navegador**.
+
+| Variable | Para qué | Cómo conseguirla | Coste |
+|---|---|---|---|
+| `TRAVELPAYOUTS_TOKEN` (+ `TRAVELPAYOUTS_MARKER`) | **Calendario de precios** y ofertas orientativas con enlace a Aviasales | Alta en [travelpayouts.com](https://www.travelpayouts.com) → unirse al programa *Aviasales* → *Perfil → API token*. El *marker* es tu ID de afiliado. | Gratis |
+| `SERPAPI_KEY` | **Calendario y vuelos en vivo** de Google Flights (Ryanair, Vueling, Iberia/Air Nostrum, Air Europa…) | [serpapi.com](https://serpapi.com) → *Dashboard → API Key* | Plan Free: 250 búsquedas al mes, **sin tarjeta, nunca cobra**. Por defecto se limita a 8 al día para que dure todo el mes. El calendario gasta 2 (uno por sentido) y sirve para los próximos ~2 meses durante 12 h; cada "Ver vuelos" gasta 2, y repetir la misma búsqueda en 30 min es gratis. |
+| `DUFFEL_TOKEN` + `DUFFEL_ENABLED=true` | Opcional: vuelos en vivo NDC (Iberia, Vueling…; **sin Ryanair**) | [app.duffel.com](https://app.duffel.com) → *Developers → Access tokens* | Búsquedas gratis hasta cierta proporción respecto a las reservas. Pensado para vender billetes. |
+
+**Configuración recomendada:** las dos. En rutas cortas como VLC-IBZ Aviasales casi no tiene datos (3 precios en enero de 2027), así que el calendario sale sobre todo de Google Flights. Aviasales cubre los meses que Google no da.
+
+**Cómo funciona con Google Flights:** se combinan **dos billetes solo ida** (ida + vuelta), que es como se suele volar con Ryanair y Vueling. Cada oferta muestra dos botones de reserva: "Reservar ida" y "Reservar vuelta". El calendario de Google solo responde de forma fiable para los próximos ~59 días (comprobado con la API real); los meses posteriores salen de Aviasales o en gris. Al arrancar, el servidor indica en el log qué proveedores están activos. También se ven en la cabecera de la web.
+
+### Si se acaba el cupo gratuito
+
+1. **Precios guardados.** Cada precio que llega de Google Flights se guarda en `server/data/precios-guardados.json` (fuera de git). Si se agota el cupo o Google falla, la app muestra los últimos precios guardados, marcados como guardados, con un aviso y la fecha. Un reinicio tampoco gasta búsquedas: el calendario guardado se reutiliza durante 12 h.
+2. **Cupo visible.** La cabecera muestra cuántas búsquedas quedan este mes y hoy. El dato se pide a SerpApi con `account.json`, que no gasta cupo. Al llegar a 0, la app deja de llamar a SerpApi.
+3. **Buscar en Ryanair, Google Flights o Skyscanner.** Al elegir fechas aparecen tres botones que abren esa búsqueda en la web oficial. Son solo enlaces: no se lee nada de esas webs, así que funcionan siempre.
+
+Otras variables, todas con valores por defecto (en `server/.env.example`):
+
+- `PORT`
+- `DEMO_MODE`: `auto`, `on` u `off`
+- `SERPAPI_DAILY_BUDGET`: protege la cuota de SerpApi; 8 por defecto (≈ 250 al mes)
+- `SERPAPI_MAX_PER_LEG`: vuelos por sentido que se combinan; 8 por defecto
+- `RATE_LIMIT_PER_MINUTE`
+- `OFFERS_RATE_LIMIT_PER_MINUTE`
+- `APP_TIMEZONE`
+- `TRUST_PROXY`: solo si hay un proxy delante
+- `CACHE_TTL_CALENDAR_MIN`
+- `CACHE_TTL_OFFERS_MIN`
+- `PROVIDER_TIMEOUT_MS`
+- `CORS_ORIGIN`
+- `DATA_FILE`: dónde se guardan los últimos precios; por defecto `server/data/precios-guardados.json`
+
+## Qué funciona de verdad y qué necesita credenciales
+
+| Funcionalidad | Estado |
+|---|---|
+| Calendario de círculos con colores dinámicos, leyenda y día más barato | ✅ Operativo. Con **datos reales** solo si hay `TRAVELPAYOUTS_TOKEN`; si no, DEMO. |
+| Selección de ida → fechas de vuelta con precio → precio total → vuelos | ✅ Operativo |
+| Fechas flexibles: cualquier día, fin de semana, 2-3, 4-5, 6-7 días, personalizado | ✅ Operativo |
+| Origen y destino libres, botón para invertir la ruta, pasajeros (1-9), clase | ✅ Operativo. El calendario de Aviasales solo tiene precios de turista; la clase se aplica a los vuelos en vivo. |
+| Vuelos concretos de ida y vuelta (horarios, escalas, duración, aerolíneas mixtas) | ✅ Con `SERPAPI_KEY` (en vivo) y/o Travelpayouts (orientativo, con detalle limitado) |
+| Ordenar por más barato, más rápido, calidad-precio y menos escalas | ✅ Operativo |
+| Filtros: precio, aerolíneas, horas de salida y llegada, directos o con escalas, duración, equipaje | ✅ Operativo, sin recargar la búsqueda |
+| Equipaje incluido | ⚠️ Solo cuando la fuente lo informa (Duffel siempre; Google Flights a veces; Aviasales nunca). Si no, aparece "sin datos". |
+| Enlaces de reserva | ✅ Aviasales (con tu marker) y Google Flights. Duffel no ofrece enlace externo. |
+| Eliminación de duplicados entre proveedores, caché, límite de peticiones, timeouts | ✅ Operativo |
+
+### Limitaciones honestas
+
+- **Ninguna fuente garantiza "todas las aerolíneas".** Google Flights (vía SerpApi) es la que más cubre en VLC-IBZ, pero no hay ninguna API pública oficial de Ryanair ni de Vueling.
+  - No se usa scraping de las webs de las aerolíneas.
+  - SerpApi extrae datos de Google Flights mediante un servicio de pago. Revisa sus condiciones antes de un uso comercial.
+- Los precios del calendario de Aviasales son **orientativos**: los encontraron otros usuarios en los últimos días. Puede haber días sin datos (en gris) y el precio puede cambiar. La web lo indica con la etiqueta "Orientativo".
+- Con varios pasajeros, los precios orientativos se calculan como N × precio por persona y se avisa de ello.
+- **Amadeus Self-Service** (cerrado en julio de 2026) y **Kiwi Tequila** (solo por invitación) no están disponibles. Ver [docs/01-INVESTIGACION.md](docs/01-INVESTIGACION.md).
+
+## Pruebas
+
+```bash
+npm test            # servidor (unitarias + integración API) y web (lógica + componentes)
+npm run typecheck
+```
+
+## Estructura
+
+```
+shared/   contratos Zod, colores dinámicos, utilidades de fechas/estancias
+server/   API Fastify: providers/ (adaptadores), services/search.ts, lib/ (caché, http)
+web/      React: calendario, selector de vuelta, resultados, filtros
+docs/     investigación, arquitectura, diseño, QA y equipo
+```
+
+## Documentación
+
+- [01 · Investigación de proveedores](docs/01-INVESTIGACION.md)
+- [02 · Arquitectura y API](docs/02-ARQUITECTURA.md)
+- [03 · Diseño](docs/03-DISENO.md)
+- [04 · QA, seguridad y revisión](docs/04-QA.md)
+- [05 · Equipo](docs/05-EQUIPO.md)
