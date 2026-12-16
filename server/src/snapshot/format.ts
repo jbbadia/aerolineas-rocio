@@ -1,4 +1,5 @@
-import type { SerpItinerary } from '../providers/serpapi.ts';
+import type { DayEntry } from '../lib/priceHistory.ts';
+import type { LegResult, SerpItinerary } from '../providers/serpapi.ts';
 
 /**
  * Copia diaria de precios para la web pública (GitHub Pages).
@@ -20,10 +21,13 @@ export interface Snapshot {
 }
 
 export interface SnapshotDir {
-  /** Google Flights, solo ida: día → [precio por persona, momento en ms]. */
-  days: Record<string, [number, number]>;
-  /** Vuelos concretos solo ida de algunos días (los más baratos). */
-  legs: Record<string, { at: number; list: SerpItinerary[]; url: string | null }>;
+  /**
+   * Google Flights, solo ida: día → [precio por persona, momento en ms] y, si el
+   * precio cambió entre copias, [..., precio anterior, cuándo cambió] (para las bajadas).
+   */
+  days: Record<string, DayEntry>;
+  /** Vuelos concretos solo ida de algunos días (los más baratos), con la valoración de Google. */
+  legs: Record<string, { at: number; list: SerpItinerary[]; url: string | null; insight?: LegResult['insight'] }>;
   /** Aviasales, ida y vuelta con salida en este sentido: [ida, vuelta, precio por persona]. */
   tp: Array<[string, string, number]>;
   /** Momento (ms) de los datos de Aviasales. */

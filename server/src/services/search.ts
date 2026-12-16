@@ -1,3 +1,4 @@
+import { isDrop } from '../lib/priceHistory.ts';
 import type {
   CalendarDay,
   CalendarQuery,
@@ -47,6 +48,7 @@ interface PairBest {
   provider: string;
   outboundPerPax?: number;
   inboundPerPax?: number;
+  wasPerPax?: number;
 }
 
 export class SearchService {
@@ -103,6 +105,7 @@ export class SearchService {
         provider: b.provider,
         tier: tierFor(amount, thresholds),
         outbound: legMoney(b.outboundPerPax, q.adults, q.currency),
+        was: dropMoney(b, q.adults, q.currency),
       };
     });
 
@@ -153,6 +156,7 @@ export class SearchService {
         tier: tierFor(shown(b), thresholds),
         outbound: legMoney(b?.outboundPerPax, q.adults, q.currency),
         inbound: legMoney(b?.inboundPerPax, q.adults, q.currency),
+        was: b ? dropMoney(b, q.adults, q.currency) : null,
       };
     });
     return { query: q, options, thresholds, ...this.meta(sources, warnings) };
@@ -278,6 +282,7 @@ export class SearchService {
             provider: qt.provider,
             outboundPerPax: qt.outboundPerPax,
             inboundPerPax: qt.inboundPerPax,
+            wasPerPax: qt.wasPerPax,
           });
         }
       }
@@ -410,6 +415,11 @@ function savedWarning(isoDates: string[], timeZone: string) {
 
 function legMoney(perPax: number | undefined, adults: number, currency: string) {
   return perPax == null ? null : { amount: round2(perPax * adults), currency };
+}
+
+/** Total que se vio antes, solo si de verdad era más alto que el actual. */
+function dropMoney(b: PairBest, adults: number, currency: string) {
+  return b.wasPerPax != null && isDrop(b.wasPerPax, b.amountPerPax) ? { amount: round2(b.wasPerPax * adults), currency } : null;
 }
 
 function round2(n: number) {

@@ -92,6 +92,16 @@ Otras variables, todas con valores por defecto (en `server/.env.example`):
 - `ALLOWED_HOSTS`: nombres de host extra desde los que se puede usar la app, separados por comas (los `*.ts.net` de Tailscale ya se aceptan)
 - `DATA_FILE`: dónde se guardan los últimos precios; por defecto `server/data/precios-guardados.json`
 
+## Ofertas
+
+La app marca como oferta solo lo que puede comprobar con datos reales:
+
+- **Ha bajado** (flecha morada ↓ en el círculo): el precio es más bajo que la última vez que se consultó ese día (al menos un 5 % y 2 €, en los últimos 7 días). Se muestra el precio de antes. El historial empieza a contar desde que se guardan precios: al principio no habrá bajadas.
+- **Precio excepcional**: el día está en el tramo más barato del mes (verde oscuro).
+- **Valoración de Google Flights** (en la lista de vuelos): si Google considera el precio de ese día bajo, normal o alto para la ruta y su rango habitual, cuando Google lo da.
+
+El panel «Ofertas» del lateral reúne esos días; al pulsar uno se elige como ida. No son descuentos anunciados por las aerolíneas ni códigos promocionales: la app no los recibe de ninguna fuente.
+
 ## Versión web (GitHub Pages)
 
 Hay una versión pública en **https://jbbadia.github.io/aerolineas-rocio/** que no necesita tener el ordenador encendido.

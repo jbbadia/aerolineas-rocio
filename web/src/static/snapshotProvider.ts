@@ -1,6 +1,7 @@
 import type { OffersQuery, RoundTripOffer } from '@rocio/shared';
 import { addDays } from '@rocio/shared';
-import { SerpApiProvider } from '../../../server/src/providers/serpapi.ts';
+import { recentDrop } from '../../../server/src/lib/priceHistory.ts';
+import { SerpApiProvider, withInsights } from '../../../server/src/providers/serpapi.ts';
 import type { DatePairQuote, DatePairRequest, FlightProvider } from '../../../server/src/providers/types.ts';
 import { ProviderError } from '../../../server/src/providers/types.ts';
 import type { Snapshot } from '../../../server/src/snapshot/format.ts';
@@ -35,6 +36,7 @@ export class SnapshotProvider implements FlightProvider {
     const back = this.snap?.dirs[`${req.destination}-${req.origin}`];
     if (!this.snap || req.currency !== this.snap.currency) return [];
     const pairs: DatePairQuote[] = [];
+    const now = Date.now();
     // Google Flights: dos billetes solo ida (ida del día d + vuelta del día d+n).
     if (out && back) {
       for (const [d, [o, oAt]] of Object.entries(out.days)) {
@@ -43,6 +45,10 @@ export class SnapshotProvider implements FlightProvider {
           const r = addDays(d, n);
           const b = back.days[r];
           if (!b) continue;
+          // Bajada entre copias diarias: total visto antes con el precio anterior de la parte que bajó.
+          const wo = recentDrop(out.days[d], now);
+          const wb = recentDrop(b, now);
+          const was = wo != null || wb != null ? (wo ?? o) + (wb ?? b[0]) : undefined;
           pairs.push({
             departDate: d,
             returnDate: r,
@@ -51,6 +57,7 @@ export class SnapshotProvider implements FlightProvider {
             provider: 'serpapi',
             outboundPerPax: o,
             inboundPerPax: b[0],
+            ...(was != null ? { wasPerPax: Math.round(was * 100) / 100 } : {}),
             savedAt: new Date(Math.min(oAt, b[1])).toISOString(),
           });
         }
@@ -86,7 +93,8 @@ export class SnapshotProvider implements FlightProvider {
     const offers: RoundTripOffer[] = [];
     for (const o of out.list) {
       for (const r of back.list) {
-        offers.push({ ...combiner.toOffer(o, r, q, out.url, back.url, fetchedAt), provider: this.id, priceKind: 'cached' });
+        const offer = withInsights(combiner.toOffer(o, r, q, out.url, back.url, fetchedAt), out.insight, back.insight, q.currency);
+        offers.push({ ...offer, provider: this.id, priceKind: 'cached' });
       }
     }
     return offers;

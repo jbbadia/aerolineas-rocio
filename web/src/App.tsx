@@ -1,6 +1,7 @@
 import type { CabinClass, ProviderQuota, ProvidersResponse } from '@rocio/shared';
 import { FlexMode as FlexModeSchema, todayISO } from '@rocio/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { DealsPanel } from './components/DealsPanel';
 import { KindBadge } from './components/KindBadge';
 import { PriceCalendar } from './components/PriceCalendar';
 import { Results } from './components/Results';
@@ -204,6 +205,8 @@ export default function App() {
 
           <div className="col-side">
             {!depart ? (
+              <>
+              {calendar.current?.query.month === month && <DealsPanel month={month} days={calendar.current.days} onSelect={selectDepart} />}
               <section className="card hint">
                 <h3>¿Cómo funciona?</h3>
                 <ol>
@@ -216,6 +219,7 @@ export default function App() {
                   los precios del mes.
                 </p>
               </section>
+              </>
             ) : (
               <>
                 {!ret && (
@@ -263,8 +267,14 @@ export default function App() {
                         Total · {selectedReturn ? nightsLabel(selectedReturn.nights) : ''} · {params.adults} {params.adults === 1 ? 'adulto' : 'adultos'} · desde
                       </span>
                       <strong>{returns.loading ? '…' : selectedReturn?.price ? money(selectedReturn.price) : 'Sin precio en calendario'}</strong>
-                      <KindBadge kind={selectedReturn?.priceKind ?? null} />
+                      <KindBadge kind={selectedReturn?.priceKind ?? null} calendar />
                     </div>
+                    {selectedReturn?.price && (
+                      <p className="muted small calendar-note">
+                        Precio aproximado del calendario de Google (redondeado; puede ir con retraso respecto a la aerolínea). El precio exacto de
+                        cada vuelo aparece en «Ver vuelos».
+                      </p>
+                    )}
                     <button type="button" className="btn btn-primary btn-lg" onClick={() => (showFlights ? offers.reload() : setShowFlights(true))}>
                       {showFlights ? 'Actualizar vuelos' : quota && noQuota(quota) ? 'Ver precios guardados' : 'Ver vuelos'}
                     </button>

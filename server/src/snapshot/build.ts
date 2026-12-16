@@ -1,3 +1,4 @@
+import { isEntry, mergeDay } from '../lib/priceHistory.ts';
 import { addDays, daysInMonth, todayISO } from '@rocio/shared';
 import type { SerpApiProvider } from '../providers/serpapi.ts';
 import type { TravelpayoutsProvider } from '../providers/travelpayouts.ts';
@@ -73,7 +74,7 @@ export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps,
           let n = 0;
           for (const [d, p] of cal.prices) {
             if (d <= today) continue;
-            dir.days[d] = [p, cal.savedAt.get(d) ?? now()];
+            dir.days[d] = mergeDay(dir.days[d], p, cal.savedAt.get(d) ?? now());
             n++;
           }
           log(`${key}: calendario de Google con ${n} días${cal.savedAt.size ? ' (guardado: Google no respondió)' : ''}`);
@@ -91,8 +92,8 @@ export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps,
         for (const d of cheapest) {
           try {
             const leg = await deps.serp!.legFlights(from, to, d, 'economy', currency, ctx);
-            dir.legs[d] = { at: leg.at, list: leg.list, url: leg.url };
-            if (leg.list.length) dir.days[d] = [leg.list[0].price!, leg.at];
+            dir.legs[d] = { at: leg.at, list: leg.list, url: leg.url, insight: leg.insight ?? null };
+            if (leg.list.length) dir.days[d] = mergeDay(dir.days[d], leg.list[0].price!, leg.at);
             log(`${key}: ${leg.list.length} vuelos del ${d}`);
           } catch (err) {
             log(`${key}: vuelos del ${d} no disponibles (${(err as Error).message})`);
@@ -140,7 +141,7 @@ export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps,
 
 function prune(d: SnapshotDir, today: string, now: number): SnapshotDir {
   const out = emptyDir();
-  for (const [k, v] of Object.entries(d.days ?? {})) if (k > today && now - v[1] < KEEP_MS) out.days[k] = v;
+  for (const [k, v] of Object.entries(d.days ?? {})) if (k > today && isEntry(v) && now - v[1] < KEEP_MS) out.days[k] = v;
   for (const [k, v] of Object.entries(d.legs ?? {})) if (k > today && now - v.at < KEEP_MS && v.list?.length) out.legs[k] = v;
   out.tp = (d.tp ?? []).filter(([dep]) => dep > today);
   out.tpAt = d.tpAt ?? 0;

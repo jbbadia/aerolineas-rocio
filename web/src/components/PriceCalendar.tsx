@@ -44,6 +44,7 @@ export function PriceCalendar({ month, data, loading, error, selectedDate, onSel
           <PriceCircle
             top={String(Number(date.slice(8)))}
             price={d?.price ?? null}
+            was={d?.was ?? null}
             tier={d?.tier ?? null}
             priceKind={d?.priceKind ?? null}
             selected={date === selectedDate}

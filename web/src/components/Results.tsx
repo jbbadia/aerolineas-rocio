@@ -1,4 +1,4 @@
-import type { OffersResponse } from '@rocio/shared';
+import type { OffersResponse, PriceInsight, RoundTripOffer } from '@rocio/shared';
 import { useMemo, useState } from 'react';
 import { airlinesIn, applyFilters, DEFAULT_FILTERS, sortOffers, type OfferFilters, type SortKey } from '../lib/filters';
 import { money } from '../lib/format';
@@ -94,6 +94,8 @@ export function Results({ data, loading, error, onRetry }: Props) {
           ))}
         </div>
       </header>
+
+      <GoogleInsights offers={offers} />
 
       {byAirline.length > 1 && (
         <div className="compare" aria-label="Comparativa por aerolínea">
@@ -198,5 +200,41 @@ function EmptyState({ data }: { data: OffersResponse | null }) {
       <p>No se han encontrado vuelos disponibles para estas fechas en las fuentes consultadas.</p>
       <p className="muted small">No mostramos precios que no podamos verificar. Prueba con otras fechas.</p>
     </div>
+  );
+}
+
+const LEVEL: Record<PriceInsight['level'], { text: string; cls: string }> = {
+  low: { text: 'precio BAJO', cls: 'ins-low' },
+  typical: { text: 'precio normal', cls: 'ins-typical' },
+  high: { text: 'precio ALTO', cls: 'ins-high' },
+};
+
+/**
+ * Valoración de Google Flights de cada sentido (viene con la búsqueda de vuelos):
+ * si el precio de ese día es bajo, normal o alto para la ruta. Es la opinión de
+ * Google con su histórico, no un descuento de la aerolínea.
+ */
+export function GoogleInsights({ offers }: { offers: RoundTripOffer[] }) {
+  const ins = offers.find((o) => o.insights)?.insights;
+  if (!ins || (!ins.outbound && !ins.inbound)) return null;
+  const row = (label: string, i: PriceInsight | null) => {
+    if (!i) return null;
+    const l = LEVEL[i.level];
+    const range =
+      i.typicalLow != null && i.typicalHigh != null
+        ? ` · lo normal: ${money({ amount: i.typicalLow, currency: i.currency }, { compact: true })}–${money({ amount: i.typicalHigh, currency: i.currency }, { compact: true })} por persona`
+        : '';
+    return (
+      <li className={l.cls}>
+        {i.level === 'low' && <span aria-hidden>🏷️ </span>}
+        <strong>{label}:</strong> Google lo considera <strong>{l.text}</strong> para esta ruta{range}
+      </li>
+    );
+  };
+  return (
+    <ul className="insights" aria-label="Valoración de precio de Google Flights">
+      {row('Ida', ins.outbound)}
+      {row('Vuelta', ins.inbound)}
+    </ul>
   );
 }

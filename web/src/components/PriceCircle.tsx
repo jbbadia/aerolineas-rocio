@@ -6,6 +6,10 @@ interface Props {
   top: string;
   bottom?: string;
   price: Money | null;
+  /** Precio visto antes si ha bajado (más alto que el actual). */
+  was?: Money | null;
+  /** Si `was` es el TOTAL ida y vuelta (el círculo muestra solo la vuelta): con qué total compararlo. */
+  wasTotal?: Money | null;
   tier: PriceTier | null;
   priceKind: PriceKind | null;
   selected?: boolean;
@@ -17,22 +21,31 @@ interface Props {
 }
 
 /** Círculo de precio: el color depende del tramo dinámico (0 = verde oscuro … 4 = rojo, null = gris). */
-export function PriceCircle({ top, bottom, price, tier, priceKind, selected, highlighted, disabled, size = 'lg', ariaLabel, onClick }: Props) {
+export function PriceCircle({ top, bottom, price, was, wasTotal, tier, priceKind, selected, highlighted, disabled, size = 'lg', ariaLabel, onClick }: Props) {
   const tierClass = tier == null ? 'tier-none' : `tier-${tier}`;
   // Precio guardado u orientativo (no es un precio en vivo de ahora mismo): se marca a la vista, no solo en el title.
   const approx = price != null && priceKind === 'cached';
+  const now = wasTotal ?? price;
+  const dropped = now != null && was != null && was.amount > now.amount;
+  const what = wasTotal ? 'el total ha bajado' : 'ha bajado';
+  const dropText = dropped ? `, ${what}: antes ${money(was)}` : '';
   return (
     <button
       type="button"
-      className={`pc pc-${size} ${tierClass}${selected ? ' is-selected' : ''}${highlighted ? ' is-highlight' : ''}${approx ? ' is-approx' : ''}`}
+      className={`pc pc-${size} ${tierClass}${selected ? ' is-selected' : ''}${highlighted ? ' is-highlight' : ''}${approx ? ' is-approx' : ''}${dropped ? ' is-drop' : ''}`}
       onClick={onClick}
       disabled={disabled || price == null}
       aria-pressed={selected}
-      aria-label={`${ariaLabel}: ${price ? `${approx ? 'aproximadamente ' : ''}${money(price)}${tier != null ? `, ${TIER_LABELS[tier]}` : ''}${approx ? ', precio guardado u orientativo' : ''}` : 'sin datos'}`}
-      title={price ? `${money(price)}${tier != null ? ` · ${TIER_LABELS[tier]}` : ''}${priceKind === 'cached' ? ' · precio guardado u orientativo: puede haber cambiado' : ''}` : 'Sin disponibilidad o sin datos'}
+      aria-label={`${ariaLabel}: ${price ? `${approx ? 'aproximadamente ' : ''}${money(price)}${tier != null ? `, ${TIER_LABELS[tier]}` : ''}${approx ? ', precio guardado u orientativo' : ''}${dropText}` : 'sin datos'}`}
+      title={price ? `${money(price)}${tier != null ? ` · ${TIER_LABELS[tier]}` : ''}${priceKind === 'cached' ? ' · precio guardado u orientativo: puede haber cambiado' : ''}${dropped ? ` · ${what} (antes ${money(was)})` : ''}` : 'Sin disponibilidad o sin datos'}
     >
       <span className="pc-top">{top}</span>
       <span className="pc-dot">
+        {dropped && (
+          <span className="pc-drop" aria-hidden>
+            ↓
+          </span>
+        )}
         <span className="pc-price">
           {approx && <span aria-hidden>≈</span>}
           {price ? money(price, { compact: true }) : '—'}

@@ -156,6 +156,26 @@ describe('SerpApi (Google Flights)', () => {
     expect(JSON.stringify(offers)).not.toContain('secret');
   });
 
+  it('ofertas: pasa la valoración de Google (precio bajo/normal/alto y rango habitual) a cada oferta', async () => {
+    const m = mockFetch((url) =>
+      url.searchParams.get('departure_id') === 'VLC'
+        ? {
+            best_flights: [{ flights: [flight('FR 111', 'VLC', 'IBZ', '2027-06-10 10:00', '2027-06-10 10:55', 'Ryanair')], price: 14 }],
+            price_insights: { lowest_price: 14, price_level: 'low', typical_price_range: [25, 60] },
+          }
+        : {
+            other_flights: [{ flights: [flight('VY 999', 'IBZ', 'VLC', '2027-06-13 20:00', '2027-06-13 20:50', 'Vueling')], price: 13 }],
+            price_insights: { price_level: 'rarísimo' },
+          },
+    );
+    restore = m.restore;
+    const [offer] = await new SerpApiProvider({ key: 'k', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: null }, 2000).searchOffers(q, ctx);
+    expect(offer.insights).toEqual({
+      outbound: { level: 'low', typicalLow: 25, typicalHigh: 60, currency: 'EUR' },
+      inbound: null, // un nivel desconocido no se inventa
+    });
+  });
+
   it('vuelos con 2 pasajeros: busca con 1 adulto y multiplica el precio por persona', async () => {
     const m = oneWayMock();
     restore = m.restore;
@@ -330,6 +350,8 @@ describe('SerpApi (Google Flights)', () => {
       expect(p10.outboundPerPax).toBe(14);
       expect(p10.inboundPerPax).toBe(13); // la vuelta del 13 también se actualizó con la búsqueda de vuelos
       expect(p10.priceKind).toBe('cached');
+      // Ofertas: ambos sentidos bajaron (50→14 y 30→13): se conoce el total de antes.
+      expect(p10.wasPerPax).toBe(80);
       expect(pairs.some((p) => p.departDate === '2027-06-11')).toBe(true); // no se pierden días
     });
 

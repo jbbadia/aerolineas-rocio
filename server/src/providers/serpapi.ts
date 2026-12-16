@@ -1,9 +1,10 @@
-import type { CabinClass, OffersQuery, RoundTripOffer, Segment } from '@rocio/shared';
+import type { CabinClass, OffersQuery, PriceInsight, RoundTripOffer, Segment } from '@rocio/shared';
 import { addDays, todayISO } from '@rocio/shared';
 import type { AppConfig } from '../config.ts';
 import { airlineName } from '../data/airlines.ts';
 import { fetchJson } from '../lib/http.ts';
 import type { JsonStore } from '../lib/store.ts';
+import { isEntry, mergeDay, recentDrop } from '../lib/priceHistory.ts';
 import { legFromSegments, unique } from '../lib/legs.ts';
 import { toLocalMinute } from '../lib/time.ts';
 import type { DatePairQuote, DatePairRequest, FlightProvider, ProviderContext } from './types.ts';
@@ -52,6 +53,8 @@ export interface SerpResponse {
   search_metadata?: { status?: string; google_flights_url?: string };
   best_flights?: SerpItinerary[];
   other_flights?: SerpItinerary[];
+  /** Valoración de Google del precio de esa búsqueda (no siempre viene). */
+  price_insights?: { lowest_price?: number; price_level?: string; typical_price_range?: number[] };
 }
 
 export interface SerpCalendarResponse {
@@ -59,9 +62,11 @@ export interface SerpCalendarResponse {
   prices?: Array<{ outbound_date: string; return_date?: string; price?: number; low_price?: boolean }>;
 }
 
-interface LegResult {
+export interface LegResult {
   list: SerpItinerary[];
   url: string | null;
+  /** Valoración de Google del precio de ese día y sentido, si la dio. */
+  insight?: Omit<PriceInsight, 'currency'> | null;
   /** Cuándo se obtuvo (ms). */
   at: number;
   /** true = Google no respondía y es el último guardado. */
@@ -285,27 +290,28 @@ export class SerpApiProvider implements FlightProvider {
     if (!this.store) return;
     const key = `serp:days:${dir}`;
     const today = this.today();
-    const days: Record<string, [number, number]> = {};
-    for (const [d, v] of Object.entries(this.store.get<Record<string, [number, number]>>(key)?.value ?? {})) {
-      if (d > today && Array.isArray(v)) days[d] = v;
+    const days: Record<string, unknown> = {};
+    for (const [d, v] of Object.entries(this.store.get<Record<string, unknown>>(key)?.value ?? {})) {
+      if (d > today && isEntry(v)) days[d] = v;
     }
-    for (const [d, p] of prices) if (d > today && p > 0) days[d] = [p, at];
+    // Se conserva el precio anterior si cambió: así se detectan las bajadas reales.
+    for (const [d, p] of prices) if (d > today && p > 0) days[d] = mergeDay(days[d], p, at);
     this.store.set(key, days);
   }
 
   /** Últimos precios guardados de un sentido (día → precio y fecha del precio). */
-  private savedDays(dir: string): Map<string, { price: number; at: number }> {
+  private savedDays(dir: string): Map<string, { price: number; at: number; was?: number }> {
     const tomorrow = addDays(this.today(), 1);
-    const out = new Map<string, { price: number; at: number }>();
+    const out = new Map<string, { price: number; at: number; was?: number }>();
     // Formato anterior (solo la última ventana completa), por compatibilidad.
     const legacy = this.store?.get<Record<string, number>>(`serp:cal:${dir}`);
     for (const [d, p] of Object.entries(legacy?.value ?? {})) {
       if (d >= tomorrow && typeof p === 'number') out.set(d, { price: p, at: legacy!.at });
     }
-    for (const [d, v] of Object.entries(this.store?.get<Record<string, [number, number]>>(`serp:days:${dir}`)?.value ?? {})) {
-      if (d >= tomorrow && Array.isArray(v) && typeof v[0] === 'number') {
+    for (const [d, v] of Object.entries(this.store?.get<Record<string, unknown>>(`serp:days:${dir}`)?.value ?? {})) {
+      if (d >= tomorrow && isEntry(v)) {
         const cur = out.get(d);
-        if (!cur || v[1] >= cur.at) out.set(d, { price: v[0], at: v[1] });
+        if (!cur || v[1] >= cur.at) out.set(d, { price: v[0], at: v[1], was: recentDrop(v, Date.now()) });
       }
     }
     return out;
@@ -327,6 +333,8 @@ export class SerpApiProvider implements FlightProvider {
         if (back == null) continue;
         // Precio guardado (la fuente no respondía): se marca y se indica de cuándo es.
         const savedAts = [o.savedAt.get(d), i.savedAt.get(r)].filter((x): x is number => x != null);
+        // Bajada: el total que se vio antes (con el precio anterior de la parte que bajó).
+        const was = o.was.has(d) || i.was.has(r) ? (o.was.get(d) ?? out) + (i.was.get(r) ?? back) : undefined;
         pairs.push({
           departDate: d,
           returnDate: r,
@@ -335,6 +343,7 @@ export class SerpApiProvider implements FlightProvider {
           provider: this.id,
           outboundPerPax: out,
           inboundPerPax: back,
+          ...(was != null ? { wasPerPax: Math.round(was * 100) / 100 } : {}),
           ...(savedAts.length ? { savedAt: new Date(Math.min(...savedAts)).toISOString() } : {}),
         });
       }
@@ -347,15 +356,21 @@ export class SerpApiProvider implements FlightProvider {
    * usan los últimos precios guardados, que se marcan como "guardados" (cached).
    */
   private async windowOrSaved(from: string, to: string, cabin: CabinClass, currency: string, ctx: ProviderContext) {
+    const dir = `${from}-${to}-${cabin}-${currency}`;
+    // Precio anterior (más alto) de los días que han bajado hace poco.
+    const drops = (prices: Map<string, number>) => {
+      const was = new Map<string, number>();
+      for (const [d, v] of this.savedDays(dir)) if (v.was != null && prices.get(d) === v.price) was.set(d, v.was);
+      return was;
+    };
     try {
-      return { prices: await this.oneWayWindow(from, to, cabin, currency, ctx), savedAt: new Map<string, number>() };
+      const prices = await this.oneWayWindow(from, to, cabin, currency, ctx);
+      return { prices, savedAt: new Map<string, number>(), was: drops(prices) };
     } catch (err) {
-      const saved = this.savedDays(`${from}-${to}-${cabin}-${currency}`);
+      const saved = this.savedDays(dir);
       if (saved.size === 0) throw err;
-      return {
-        prices: new Map([...saved].map(([d, v]) => [d, v.price])),
-        savedAt: new Map([...saved].map(([d, v]) => [d, v.at])),
-      };
+      const prices = new Map([...saved].map(([d, v]) => [d, v.price]));
+      return { prices, savedAt: new Map([...saved].map(([d, v]) => [d, v.at])), was: drops(prices) };
     }
   }
 
@@ -379,7 +394,7 @@ export class SerpApiProvider implements FlightProvider {
 
   /** ¿Hay un tramo guardado lo bastante reciente como para no volver a pagarlo? */
   private freshLeg(key: string) {
-    const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null }>(key);
+    const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null; insight?: LegResult['insight'] }>(key);
     // Un tramo vacío nunca se reutiliza: Google a veces dice "sin resultados" aunque haya vuelos.
     return saved && saved.value?.list?.length && Date.now() - saved.at < this.legFreshMs ? saved : null;
   }
@@ -403,7 +418,10 @@ export class SerpApiProvider implements FlightProvider {
   private legOrSaved(from: string, to: string, date: string, q: OffersQuery, ctx: ProviderContext): Promise<LegResult> {
     const key = this.legKey(from, to, date, q);
     const fresh = this.freshLeg(key);
-    if (fresh) return Promise.resolve({ list: fresh.value.list, url: safeGoogleUrl(fresh.value.url), at: fresh.at, stale: false });
+    if (fresh) {
+      const v = fresh.value;
+      return Promise.resolve({ list: v.list, url: safeGoogleUrl(v.url), insight: v.insight ?? null, at: fresh.at, stale: false });
+    }
     const pending = this.legsInFlight.get(key);
     if (pending) return pending;
     const p = (async (): Promise<LegResult> => {
@@ -415,9 +433,10 @@ export class SerpApiProvider implements FlightProvider {
         if (r.list.length) this.mergeDays(`${from}-${to}-${q.cabin}-${q.currency}`, [[date, r.list[0].price!]], at);
         return { ...r, at, stale: false };
       } catch (err) {
-        const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null }>(key);
+        const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null; insight?: LegResult['insight'] }>(key);
         if (!saved?.value?.list?.length) throw err;
-        return { list: saved.value.list, url: safeGoogleUrl(saved.value.url), at: saved.at, stale: true };
+        const v = saved.value;
+        return { list: v.list, url: safeGoogleUrl(v.url), insight: v.insight ?? null, at: saved.at, stale: true };
       } finally {
         this.legsInFlight.delete(key);
       }
@@ -456,7 +475,7 @@ export class SerpApiProvider implements FlightProvider {
         retryable: true,
       });
     }
-    return { list, url };
+    return { list, url, insight: parseInsight(res.price_insights) };
   }
 
   async searchOffers(q: OffersQuery, ctx: ProviderContext): Promise<RoundTripOffer[]> {
@@ -471,7 +490,7 @@ export class SerpApiProvider implements FlightProvider {
     const offers: RoundTripOffer[] = [];
     for (const o of out.list) {
       for (const r of back.list) {
-        const offer = this.toOffer(o, r, q, out.url, back.url, fetchedAt);
+        const offer = withInsights(this.toOffer(o, r, q, out.url, back.url, fetchedAt), out.insight, back.insight, q.currency);
         offers.push(stale ? { ...offer, priceKind: 'cached' } : offer);
       }
     }
@@ -502,6 +521,35 @@ export class SerpApiProvider implements FlightProvider {
       fetchedAt,
     };
   }
+}
+
+/**
+ * Valoración de Google del precio (price_insights): nivel bajo/normal/alto y rango
+ * habitual de la ruta. Es la opinión de Google, no un descuento de la aerolínea.
+ */
+export function parseInsight(p: SerpResponse['price_insights']): LegResult['insight'] {
+  const level = p?.price_level;
+  const range = p?.typical_price_range;
+  if (level !== 'low' && level !== 'typical' && level !== 'high') return null;
+  const ok = Array.isArray(range) && range.length === 2 && range.every((x) => typeof x === 'number' && x > 0);
+  return { level, typicalLow: ok ? range[0] : null, typicalHigh: ok ? range[1] : null };
+}
+
+/** Añade a una oferta la valoración de Google de cada sentido (si la hay). */
+export function withInsights(
+  offer: RoundTripOffer,
+  out: LegResult['insight'],
+  back: LegResult['insight'],
+  currency: string,
+): RoundTripOffer {
+  if (!out && !back) return offer;
+  return {
+    ...offer,
+    insights: {
+      outbound: out ? { ...out, currency } : null,
+      inbound: back ? { ...back, currency } : null,
+    },
+  };
 }
 
 function allItineraries(r: SerpResponse): SerpItinerary[] {

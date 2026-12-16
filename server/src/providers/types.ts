@@ -28,6 +28,8 @@ export interface DatePairQuote {
   /** Desglose por persona cuando son dos billetes solo ida (ida + vuelta = total). */
   outboundPerPax?: number;
   inboundPerPax?: number;
+  /** Si el precio ha bajado hace poco: el que se vio antes (por persona). */
+  wasPerPax?: number;
   /** Si el precio es uno GUARDADO (la fuente no respondía), cuándo se obtuvo (ISO). */
   savedAt?: string;
 }

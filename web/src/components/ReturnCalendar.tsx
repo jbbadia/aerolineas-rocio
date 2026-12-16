@@ -81,6 +81,8 @@ export function ReturnCalendar({ month, departDate, departPrice, data, loading, 
             top={day}
             bottom={o?.price ? `${o.nights} n` : undefined}
             price={price}
+            was={o?.was ?? null}
+            wasTotal={o?.inbound ? o.price : null}
             tier={o?.tier ?? null}
             priceKind={o?.priceKind ?? null}
             selected={date === selected}

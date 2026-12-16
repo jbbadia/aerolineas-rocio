@@ -1152,3 +1152,102 @@ code {
   color: #0b2e6b;
   border-bottom: 1px solid var(--line);
 }
+
+/* Ofertas: bajada de precio (flecha en el círculo) */
+.pc-drop {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #7b2ff7;
+  color: #fff;
+  font-size: 0.8rem;
+  font-weight: 800;
+  line-height: 1;
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.legend-drop {
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.7rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #fff;
+  background: #7b2ff7 !important;
+}
+
+/* Panel de ofertas del mes */
+.deals h3 {
+  margin-top: 0;
+}
+.deals-list {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.deal {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.deal:hover,
+.deal:focus-visible {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.deal-date {
+  font-weight: 600;
+}
+.deal-price {
+  font-weight: 800;
+  text-align: right;
+}
+.deal-tag {
+  grid-column: 1 / -1;
+  font-size: 0.82rem;
+}
+.deal-drop {
+  color: #6a1fe0;
+  font-weight: 600;
+}
+.deal-drop s {
+  font-weight: 400;
+  margin-left: 4px;
+}
+.deal-exc {
+  color: var(--t0);
+  font-weight: 600;
+}
+
+/* Valoración de precio de Google Flights en los resultados */
+.insights {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-soft);
+  display: grid;
+  gap: 4px;
+  font-size: 0.9rem;
+}
+.insights .ins-low strong:last-of-type {
+  color: var(--t0);
+}
+.insights .ins-high strong:last-of-type {
+  color: var(--t4);
+}

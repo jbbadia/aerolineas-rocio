@@ -163,6 +163,19 @@ export interface RoundTripOffer {
   mixedCarriers: boolean;
   carriers: string[];
   fetchedAt: string;
+  /**
+   * Valoración de Google Flights del precio de cada sentido (billete solo ida, por
+   * persona): si lo considera bajo, normal o alto para esa ruta y su rango habitual.
+   */
+  insights?: { outbound: PriceInsight | null; inbound: PriceInsight | null };
+}
+
+export interface PriceInsight {
+  level: 'low' | 'typical' | 'high';
+  /** Rango de precio habitual según Google (por persona, un sentido). */
+  typicalLow: number | null;
+  typicalHigh: number | null;
+  currency: string;
 }
 
 export interface CalendarDay {
@@ -176,6 +189,8 @@ export interface CalendarDay {
   tier: PriceTier | null;
   /** Parte de la ida en ese total, si la fuente da el desglose (billetes solo ida). */
   outbound?: Money | null;
+  /** Si ha BAJADO hace poco: el total que se vio antes (más alto). Solo con datos vistos de verdad. */
+  was?: Money | null;
 }
 
 export type PriceTier = 0 | 1 | 2 | 3 | 4;
@@ -188,6 +203,8 @@ export interface ReturnOption {
   /** Desglose del total, si la fuente lo da (billetes solo ida). Si no, null: es un billete ida y vuelta. */
   outbound?: Money | null;
   inbound?: Money | null;
+  /** Si ha bajado hace poco: el total que se vio antes (más alto). */
+  was?: Money | null;
   priceKind: PriceKind | null;
   provider: string | null;
   tier: PriceTier | null;
