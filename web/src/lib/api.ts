@@ -6,8 +6,7 @@ import type {
   FlexMode,
   OffersResponse,
   ProvidersResponse,
-  ReturnsResponse,
-} from '@rocio/shared';
+  ReturnsResponse, OffersCostResponse } from '@rocio/shared';
 
 /**
  * Cliente de la API. El frontend NUNCA habla con los proveedores de vuelos
@@ -65,6 +64,13 @@ export const api = {
     get<ReturnsResponse>(
       '/returns',
       { origin: p.origin, destination: p.destination, adults: p.adults, cabin: p.cabin, flex: 'custom', stayMin: 1, stayMax: 30, departDate },
+      signal,
+    ),
+  /** Cuántas búsquedas de cupo gastaría "Ver vuelos" (esta consulta no gasta ninguna). */
+  offersCost: (p: SearchParams, departDate: string, returnDate: string, signal?: AbortSignal) =>
+    get<OffersCostResponse>(
+      '/offers/cost',
+      { origin: p.origin, destination: p.destination, adults: p.adults, cabin: p.cabin, departDate, returnDate },
       signal,
     ),
   offers: (p: SearchParams, departDate: string, returnDate: string, signal?: AbortSignal) =>

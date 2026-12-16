@@ -10,7 +10,7 @@ Encontrar el día más barato debe costar **un vistazo y un clic**. El calendari
 
 1. La página abre con **VLC → IBZ, ida y vuelta, estancia de 2-3 días**, en el mes actual.
 2. **Calendario de círculos:** un círculo por día con el precio total de ida y vuelta más bajo que sale ese día. La estrella ★ marca el día más barato del mes.
-3. Al pulsar un círculo aparece **"Elige la vuelta"**: círculos con cada fecha de vuelta posible, sus noches y su precio, coloreados respecto a las otras vueltas. La vuelta más barata viene preseleccionada.
+3. Al pulsar un círculo, el mismo calendario pasa a **"Elige la vuelta"**. Cada día muestra el precio de la VUELTA y sus noches, coloreado respecto a las otras vueltas, y la más barata lleva una estrella. No se preselecciona ninguna vuelta: la elige el usuario, que es el flujo que pidió (ida → precios de vuelta → total). El resumen muestra ida + vuelta = total.
 4. El **resumen** muestra ida, vuelta, noches, pasajeros y el precio total con su tipo (en vivo, orientativo o DEMO). Debajo está el botón **"Ver vuelos"**. Las búsquedas en vivo gastan cuota, así que solo se lanzan cuando el usuario lo pide.
 5. **Resultados:**
    - Comparativa por aerolínea (o por combinación de aerolíneas).

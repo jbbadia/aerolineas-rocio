@@ -50,6 +50,10 @@ export interface FlightProvider {
   searchOffers?(q: OffersQuery, ctx: ProviderContext): Promise<RoundTripOffer[]>;
   /** Estado del cupo gratuito, si la fuente tiene cupo. */
   quota?(): ProviderQuota;
+  /** Búsquedas de cupo que gastaría searchOffers para estas fechas. */
+  offerCost?(q: OffersQuery): number;
+  /** Lo máximo que puede tardar una operación; el servicio nunca corta antes. */
+  readonly maxDurationMs?: number;
 }
 
 export class ProviderError extends Error {

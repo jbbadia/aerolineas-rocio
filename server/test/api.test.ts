@@ -196,3 +196,61 @@ describe('proveedor caído', () => {
     }
   });
 });
+
+describe('mejoras del equipo de agentes', () => {
+  it('S1: el servicio espera lo que necesite el proveedor (no corta una búsqueda ya pagada)', async () => {
+    const cfg = testConfig({ providerTimeoutMs: 50 }); // el servicio cortaría a los 100 ms
+    const { ProviderRegistry } = await import('../src/providers/registry.ts');
+    const slow = {
+      id: 'lento',
+      label: 'Lento',
+      priceKind: 'live' as const,
+      notes: '',
+      capabilities: { calendar: false, offers: true },
+      maxDurationMs: 2_000,
+      isConfigured: () => true,
+      searchOffers: async (_q: unknown, ctx: { signal: AbortSignal }) => {
+        await new Promise((r) => setTimeout(r, 250));
+        if (ctx.signal.aborted) throw new Error('cortado');
+        return [];
+      },
+    };
+    const registry = new ProviderRegistry([slow], 'off');
+    const service = new SearchService(registry, cfg, { today: () => '2027-05-20' });
+    const body = await service.offers(
+      (await import('@rocio/shared')).OffersQuery.parse({ origin: 'VLC', destination: 'IBZ', departDate: '2027-06-10', returnDate: '2027-06-13' }),
+    );
+    expect(body.sources[0]).toMatchObject({ provider: 'lento', ok: true });
+  });
+
+  it('S3: rechaza peticiones de otras webs y hosts desconocidos (protege el cupo)', async () => {
+    const cfg = testConfig();
+    const app = await buildApp(cfg, { serveWeb: false });
+    const url = '/api/providers';
+    expect((await app.inject({ url, headers: { host: 'localhost:8787' } })).statusCode).toBe(200);
+    expect((await app.inject({ url, headers: { host: '127.0.0.1:5173', origin: 'http://localhost:5173', 'sec-fetch-site': 'same-origin' } })).statusCode).toBe(200);
+    expect((await app.inject({ url, headers: { host: 'mi-pc.tailnet-1234.ts.net' } })).statusCode).toBe(200);
+    // Una web ajena que intenta lanzar búsquedas desde el navegador del usuario
+    expect((await app.inject({ url: '/api/offers?origin=VLC&destination=IBZ&departDate=2027-06-10&returnDate=2027-06-13', headers: { host: '127.0.0.1:8787', 'sec-fetch-site': 'cross-site' } })).statusCode).toBe(403);
+    expect((await app.inject({ url, headers: { host: '127.0.0.1:8787', origin: 'https://evil.example' } })).statusCode).toBe(403);
+    // DNS rebinding: dominio del atacante apuntando a 127.0.0.1
+    const rebind = await app.inject({ url, headers: { host: 'evil.example:8787' } });
+    expect(rebind.statusCode).toBe(403);
+    expect(rebind.json().error).toMatch(/Host/);
+    await app.close();
+  });
+
+  it('S3: ALLOWED_HOSTS permite nombres extra', async () => {
+    const app = await buildApp(testConfig({ allowedHosts: ['mi-pc.local'] }), { serveWeb: false });
+    expect((await app.inject({ url: '/api/providers', headers: { host: 'mi-pc.local:8787' } })).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('UX1: /api/offers/cost dice cuántas búsquedas gastaría (0 en DEMO)', async () => {
+    const app = await buildApp(testConfig(), { serveWeb: false });
+    const res = await app.inject('/api/offers/cost?origin=VLC&destination=IBZ&departDate=2027-06-10&returnDate=2027-06-13');
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ cost: 0 });
+    await app.close();
+  });
+});

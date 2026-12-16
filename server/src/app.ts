@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
-import { CalendarQuery, OffersQuery, ReturnsQuery, type ProvidersResponse } from '@rocio/shared';
+import { CalendarQuery, OffersQuery, ReturnsQuery, todayISO, type ProvidersResponse } from '@rocio/shared';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppConfig } from './config.ts';
@@ -25,6 +25,43 @@ class ValidationError extends Error {
     super('Parámetros no válidos');
     this.details = details;
   }
+}
+
+/** Nombre de host sin puerto, en minúsculas ("[::1]:8787" → "[::1]"). */
+function hostName(v: string | undefined): string | null {
+  if (!v) return null;
+  const h = v.trim().toLowerCase();
+  if (h.startsWith('[')) return h.slice(0, h.indexOf(']') + 1) || null;
+  return h.split(':')[0] || null;
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function hostAllowed(name: string | null, cfg: AppConfig): boolean {
+  if (!name) return false;
+  if (LOCAL_HOSTS.has(name) || cfg.allowedHosts.includes(name)) return true;
+  // Tailscale (red privada): https://<equipo>.<red>.ts.net
+  if (name.endsWith('.ts.net')) return true;
+  return cfg.host !== '0.0.0.0' && cfg.host !== '::' && name === cfg.host.toLowerCase();
+}
+
+/** Motivo para rechazar una petición que no viene de la propia app (o null si es válida). */
+export function rejectForeign(headers: Record<string, string | string[] | undefined>, cfg: AppConfig): string | null {
+  const one = (k: string) => (Array.isArray(headers[k]) ? headers[k]![0] : (headers[k] as string | undefined));
+  if (!hostAllowed(hostName(one('host')), cfg)) return 'Host no permitido';
+  if (one('sec-fetch-site') === 'cross-site') return 'Petición desde otra web no permitida';
+  const origin = one('origin');
+  if (origin) {
+    if (cfg.corsOrigin && origin === cfg.corsOrigin) return null;
+    let name: string | null = null;
+    try {
+      name = new URL(origin).host;
+    } catch {
+      return 'Origen no permitido';
+    }
+    if (!hostAllowed(hostName(name), cfg)) return 'Origen no permitido';
+  }
+  return null;
 }
 
 function parse<S extends z.ZodType>(schema: S, input: unknown): z.infer<S> {
@@ -80,6 +117,13 @@ export async function buildApp(cfg: AppConfig, opts: BuildOptions = {}): Promise
   });
 
   await app.register(async (api) => {
+    // Solo la propia app puede usar la API: una web cualquiera abierta en el navegador
+    // no puede lanzar búsquedas (gastaría el cupo) ni colarse con DNS rebinding.
+    api.addHook('onRequest', async (req, reply) => {
+      const why = rejectForeign(req.headers, cfg);
+      if (why) return reply.code(403).send({ error: why });
+    });
+
     await api.register(rateLimit, {
       max: cfg.rateLimitPerMinute,
       timeWindow: '1 minute',
@@ -94,6 +138,7 @@ export async function buildApp(cfg: AppConfig, opts: BuildOptions = {}): Promise
     api.get('/providers', async (): Promise<ProvidersResponse> => ({
       providers: registry.info(),
       demoMode: registry.demoActive,
+      today: todayISO(new Date(), cfg.timeZone),
     }));
 
     api.get('/airports', async (req) => {
@@ -103,6 +148,8 @@ export async function buildApp(cfg: AppConfig, opts: BuildOptions = {}): Promise
 
     api.get('/calendar', async (req) => service.calendar(parse(CalendarQuery, req.query)));
     api.get('/returns', async (req) => service.returns(parse(ReturnsQuery, req.query)));
+    // Cuántas búsquedas gastaría "Ver vuelos" (no gasta ninguna).
+    api.get('/offers/cost', async (req) => service.offersCost(parse(OffersQuery, req.query)));
     // Las búsquedas en vivo gastan cuota de pago: límite más estricto por IP.
     api.get(
       '/offers',

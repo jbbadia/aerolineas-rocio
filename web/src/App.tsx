@@ -1,6 +1,6 @@
-import type { CabinClass, ProvidersResponse } from '@rocio/shared';
+import type { CabinClass, ProviderQuota, ProvidersResponse } from '@rocio/shared';
 import { FlexMode as FlexModeSchema, todayISO } from '@rocio/shared';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KindBadge } from './components/KindBadge';
 import { PriceCalendar } from './components/PriceCalendar';
 import { Results } from './components/Results';
@@ -9,17 +9,19 @@ import { SearchBar } from './components/SearchBar';
 import { Sources } from './components/Sources';
 import { api, type SearchParams } from './lib/api';
 import { addMonths, dateLong, money, nightsLabel } from './lib/format';
-import { externalSearches } from './lib/links';
+import { externalSearches, monthSearches } from './lib/links';
 import { useAsync } from './lib/useAsync';
 
 const MAX_MONTHS_AHEAD = 11;
+/** Misma zona horaria que el servidor (APP_TIMEZONE por defecto), para que "hoy" coincida. */
+const APP_TZ = 'Europe/Madrid';
 
 /** Estado inicial: ruta principal VLC → IBZ, o lo que venga en la URL (búsquedas compartibles). */
 function initialState() {
   const u = new URLSearchParams(window.location.search);
   const iata = (v: string | null, d: string) => (v && /^[A-Za-z]{3}$/.test(v) ? v.toUpperCase() : d);
   const flexParsed = FlexModeSchema.safeParse(u.get('flex'));
-  const thisMonth = todayISO().slice(0, 7);
+  const thisMonth = todayISO(new Date(), APP_TZ).slice(0, 7);
   const m = u.get('month');
   const month = m && /^\d{4}-\d{2}$/.test(m) && m >= thisMonth && m <= addMonths(thisMonth, MAX_MONTHS_AHEAD) ? m : thisMonth;
   const num = (k: string) => (u.get(k) != null && Number.isFinite(Number(u.get(k))) ? Number(u.get(k)) : undefined);
@@ -50,15 +52,23 @@ export default function App() {
   const [ret, setRet] = useState<string | null>(init.ret);
   const [showFlights, setShowFlights] = useState(Boolean(init.depart && init.ret));
 
-  const thisMonth = todayISO().slice(0, 7);
   const validRoute = params.origin !== params.destination;
   const paramsKey = JSON.stringify(params);
 
   const calendar = useAsync((s) => api.calendar(params, month, s), [paramsKey, month], validRoute);
   const returns = useAsync((s) => api.returns(params, depart!, s), [paramsKey, depart], validRoute && depart != null);
   const offers = useAsync((s) => api.offers(params, depart!, ret!, s), [paramsKey, depart, ret], validRoute && showFlights && depart != null && ret != null);
-  // Se vuelve a pedir tras cada búsqueda para mostrar el cupo restante actualizado (no gasta cupo).
-  const providers = useAsync<ProvidersResponse>((s) => api.providers(s), [calendar.data?.generatedAt, offers.data?.generatedAt]);
+  const providers = useAsync<ProvidersResponse>((s) => api.providers(s), []);
+  // Cuántas búsquedas gastaría "Ver vuelos" (esta consulta es gratis). Se recalcula tras buscar.
+  const cost = useAsync(
+    (s) => api.offersCost(params, depart!, ret!, s),
+    [paramsKey, depart, ret, offers.data?.generatedAt],
+    validRoute && depart != null && ret != null,
+  );
+  const thisMonth = (providers.data?.today ?? todayISO(new Date(), APP_TZ)).slice(0, 7);
+  // Cupo más reciente: llega dentro de cada respuesta (no hace falta volver a pedir /providers).
+  const quota = latestQuota([providers.data, calendar.data, returns.data, offers.data, cost.data]);
+  const summaryRef = useRef<HTMLElement>(null);
 
   // Sincroniza la URL para poder compartir/recargar la búsqueda.
   useEffect(() => {
@@ -76,8 +86,11 @@ export default function App() {
 
   const changeParams = (next: SearchParams) => {
     setParams(next);
-    setDepart(null);
-    setRet(null);
+    // Si la ruta es la misma (p. ej. solo cambian los pasajeros), las fechas elegidas siguen valiendo.
+    if (next.origin !== params.origin || next.destination !== params.destination) {
+      setDepart(null);
+      setRet(null);
+    }
     setShowFlights(false);
   };
 
@@ -119,7 +132,7 @@ export default function App() {
             <p className="muted small">Encuentra la ida y vuelta más barata</p>
           </div>
         </div>
-        <ProviderPills data={providers.data} />
+        <ProviderPills data={providers.data} quota={quota} />
       </header>
 
       <main className="main">
@@ -148,6 +161,10 @@ export default function App() {
                 onSelect={(d) => {
                   setRet(d);
                   setShowFlights(false);
+                  // En el móvil el resumen queda debajo del calendario: se lleva la vista al total.
+                  if (window.matchMedia('(max-width: 1020px)').matches) {
+                    requestAnimationFrame(() => summaryRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+                  }
                 }}
                 onChangeDepart={changeDepart}
                 onRetry={returns.reload}
@@ -165,6 +182,20 @@ export default function App() {
               onNext={() => setMonth((m) => addMonths(m, 1))}
               onSelect={selectDepart}
               onRetry={calendar.reload}
+              emptyHint={
+                <div className="external month-empty">
+                  <span className="small">
+                    Las fuentes gratuitas no tienen precios de este mes todavía (Google solo los da para los próximos ~2 meses). Puedes verlos aquí:
+                  </span>
+                  <div className="external-links">
+                    {monthSearches(params.origin, params.destination, month).map((l) => (
+                      <a key={l.id} className="btn btn-ghost" href={l.url} target="_blank" rel="noopener noreferrer" title={l.note}>
+                        {l.label} ↗
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              }
             />
             )}
             <Sources meta={depart ? returns.current : calendar.current} />
@@ -197,7 +228,7 @@ export default function App() {
                   </section>
                 )}
                 {ret && (
-                  <section className="card summary" aria-live="polite">
+                  <section className="card summary" aria-live="polite" ref={summaryRef}>
                     <div className="summary-route">
                       <div>
                         <span className="muted small">Ida</span>
@@ -234,8 +265,9 @@ export default function App() {
                       <KindBadge kind={selectedReturn?.priceKind ?? null} />
                     </div>
                     <button type="button" className="btn btn-primary btn-lg" onClick={() => (showFlights ? offers.reload() : setShowFlights(true))}>
-                      {showFlights ? 'Actualizar vuelos' : 'Ver vuelos'}
+                      {showFlights ? 'Actualizar vuelos' : quota && noQuota(quota) ? 'Ver precios guardados' : 'Ver vuelos'}
                     </button>
+                    <CostHint cost={cost.current?.cost ?? null} quota={quota} />
                     <div className="external">
                       <span className="muted small">Buscar estas fechas también en:</span>
                       <div className="external-links">
@@ -267,7 +299,7 @@ export default function App() {
   );
 }
 
-function ProviderPills({ data }: { data: ProvidersResponse | null }) {
+function ProviderPills({ data, quota }: { data: ProvidersResponse | null; quota: ProviderQuota | null }) {
   if (!data) return null;
   const enabled = data.providers.filter((p) => p.enabled);
   return (
@@ -276,15 +308,56 @@ function ProviderPills({ data }: { data: ProvidersResponse | null }) {
       {enabled.map((p) => (
         <span key={p.id} className={`pill pill-${p.priceKind}`} title={p.notes}>
           {p.label}
-          {p.quota && <QuotaText q={p.quota} />}
+          {p.quota && <QuotaText q={quota ?? p.quota} />}
         </span>
       ))}
     </div>
   );
 }
 
-function QuotaText({ q }: { q: NonNullable<ProvidersResponse['providers'][number]['quota']> }) {
-  const out = q.monthlyLeft === 0 || q.dailyLeft === 0;
+function noQuota(q: ProviderQuota) {
+  return q.monthlyLeft === 0 || q.dailyLeft === 0;
+}
+
+/** El cupo de la respuesta más reciente que lo traiga. */
+function latestQuota(list: Array<{ quota?: ProviderQuota; generatedAt?: string } | { providers: ProvidersResponse['providers'] } | null>) {
+  let best: ProviderQuota | null = null;
+  let bestAt = '';
+  for (const r of list) {
+    if (!r) continue;
+    if ('providers' in r) {
+      const q = r.providers.find((p) => p.quota)?.quota;
+      if (q && !best) best = q;
+      continue;
+    }
+    if (r.quota && (r.generatedAt ?? '') >= bestAt) {
+      best = r.quota;
+      bestAt = r.generatedAt ?? '~'; // las respuestas sin fecha (coste) son las más recientes
+    }
+  }
+  return best;
+}
+
+/** Aviso bajo "Ver vuelos": cuántas búsquedas gratis gasta (UX1). */
+function CostHint({ cost, quota }: { cost: number | null; quota: ProviderQuota | null }) {
+  if (cost == null || !quota) return null;
+  if (noQuota(quota)) {
+    return (
+      <p className="cost-hint cost-out">
+        Hoy no quedan búsquedas gratis: se mostrarán los últimos precios guardados. Para el precio actual usa Ryanair, Google Flights o Skyscanner.
+      </p>
+    );
+  }
+  if (cost === 0) return <p className="cost-hint cost-free">Gratis: estas fechas ya se buscaron hace poco.</p>;
+  return (
+    <p className="cost-hint">
+      Gasta {cost} de tus {quota.dailyLeft} búsquedas gratis de hoy.
+    </p>
+  );
+}
+
+function QuotaText({ q }: { q: ProviderQuota }) {
+  const out = noQuota(q);
   const parts = [q.monthlyLeft != null ? `${q.monthlyLeft} este mes` : null, `${q.dailyLeft}/${q.dailyBudget} hoy`].filter(Boolean);
   return (
     <span

@@ -2,6 +2,7 @@ import type {
   CalendarDay,
   CalendarQuery,
   CalendarResponse,
+  OffersCostResponse,
   OffersQuery,
   OffersResponse,
   PriceKind,
@@ -135,7 +136,10 @@ export class SearchService {
       const r = addDays(q.departDate, n);
       if (matchesStay(q.departDate, r, q.flex, stay)) candidates.push(r);
     }
-    const prices = candidates.map((r) => byReturn.get(r)).filter(Boolean).map((p) => p!.amountPerPax * q.adults);
+    // Los colores se calculan sobre el precio que se PINTA en cada círculo de vuelta:
+    // el de la vuelta si la fuente da el desglose; si no, el total ida y vuelta.
+    const shown = (b: PairBest | undefined) => (b ? (b.inboundPerPax ?? b.amountPerPax) * q.adults : null);
+    const prices = candidates.map((r) => shown(byReturn.get(r))).filter((x): x is number => x != null);
     const thresholds = computeThresholds(prices);
     const options: ReturnOption[] = candidates.map((r) => {
       const b = byReturn.get(r);
@@ -146,7 +150,7 @@ export class SearchService {
         price: amount == null ? null : { amount, currency: q.currency },
         priceKind: b?.priceKind ?? null,
         provider: b?.provider ?? null,
-        tier: tierFor(amount, thresholds),
+        tier: tierFor(shown(b), thresholds),
         outbound: legMoney(b?.outboundPerPax, q.adults, q.currency),
         inbound: legMoney(b?.inboundPerPax, q.adults, q.currency),
       };
@@ -168,8 +172,7 @@ export class SearchService {
     const warnings: string[] = [];
     if (providers.length === 0) warnings.push('No hay proveedores de vuelos configurados.');
 
-    const key = (p: FlightProvider) =>
-      `offers:${p.id}:${q.origin}:${q.destination}:${q.departDate}:${q.returnDate}:${q.adults}:${q.cabin}:${q.currency}`;
+    const key = (p: FlightProvider) => this.offersKey(p, q);
 
     const runs = await Promise.all(
       providers.map((p) =>
@@ -306,7 +309,8 @@ export class SearchService {
           v.length === 0 || (p.priceKind === 'live' && v.some((x) => x.priceKind === 'cached'))
             ? Math.min(ttlMs, this.cfg.ttl.emptyMs)
             : ttlMs,
-        () => fn(AbortSignal.timeout(this.cfg.providerTimeoutMs * 2)),
+        // Nunca cortar antes que el propio proveedor: la búsqueda ya estaría pagada y se perdería.
+        () => fn(AbortSignal.timeout(Math.max(this.cfg.providerTimeoutMs * 2, p.maxDurationMs ?? 0))),
       );
       this.failures.delete(key);
       return {
@@ -329,12 +333,37 @@ export class SearchService {
     }
   }
   private meta(sources: SourceReport[], warnings: string[]) {
+    const quota = this.quota();
     return {
       sources,
       warnings,
       demo: this.registry.demoActive,
       generatedAt: new Date().toISOString(),
+      ...(quota ? { quota } : {}),
     };
+  }
+
+  /** Cupo de la fuente en vivo con cupo (SerpApi), si está activa. */
+  private quota() {
+    return this.registry.active().find((p) => p.quota)?.quota?.();
+  }
+
+  /**
+   * Cuántas búsquedas de cupo gastaría "Ver vuelos" para estas fechas, sin
+   * hacer ninguna: 0 si ya está en caché o los tramos se buscaron hace poco.
+   */
+  offersCost(q: OffersQuery): OffersCostResponse {
+    let cost = 0;
+    for (const p of this.registry.offerProviders()) {
+      if (!p.offerCost || this.cache.get(this.offersKey(p, q))) continue;
+      cost += p.offerCost(q);
+    }
+    const quota = this.quota();
+    return { cost, ...(quota ? { quota } : {}) };
+  }
+
+  private offersKey(p: FlightProvider, q: OffersQuery) {
+    return `offers:${p.id}:${q.origin}:${q.destination}:${q.departDate}:${q.returnDate}:${q.adults}:${q.cabin}:${q.currency}`;
   }
 }
 

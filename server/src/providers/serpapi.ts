@@ -59,6 +59,15 @@ export interface SerpCalendarResponse {
   prices?: Array<{ outbound_date: string; return_date?: string; price?: number; low_price?: boolean }>;
 }
 
+interface LegResult {
+  list: SerpItinerary[];
+  url: string | null;
+  /** Cuándo se obtuvo (ms). */
+  at: number;
+  /** true = Google no respondía y es el último guardado. */
+  stale: boolean;
+}
+
 const TRAVEL_CLASS: Record<CabinClass, string> = { economy: '1', premium_economy: '2', business: '3', first: '4' };
 
 export class SerpApiProvider implements FlightProvider {
@@ -73,18 +82,37 @@ export class SerpApiProvider implements FlightProvider {
   private readonly today: () => string;
   /** Últimos precios conocidos (persistidos en disco): respaldo si se agota el cupo o falla Google. */
   private readonly store: JsonStore | null;
+  /** Un tramo buscado hace menos de esto se reutiliza gratis. */
+  private readonly legFreshMs: number;
+  /** Ajustar el cupo mensual con account.json (gratis) tras cada búsqueda. */
+  private readonly syncQuota: boolean;
+  /**
+   * Tiempo máximo que puede tardar una operación completa. El servicio debe
+   * esperar AL MENOS esto: si cortara antes, la búsqueda ya estaría pagada y el
+   * resultado se perdería.
+   */
+  readonly maxDurationMs: number;
 
-  constructor(cfg: AppConfig['serpapi'], timeoutMs: number, opts: { today?: () => string; store?: JsonStore } = {}) {
+  constructor(
+    cfg: AppConfig['serpapi'],
+    timeoutMs: number,
+    opts: { today?: () => string; store?: JsonStore; legFreshMs?: number; syncQuota?: boolean } = {},
+  ) {
     this.cfg = cfg;
     this.timeoutMs = timeoutMs;
     this.today = opts.today ?? (() => todayISO(new Date(), 'Europe/Madrid'));
     this.store = opts.store ?? null;
+    this.legFreshMs = opts.legFreshMs ?? 30 * 60_000;
+    this.syncQuota = opts.syncQuota ?? false;
+    // Las búsquedas de los dos sentidos van en paralelo: una operación dura lo que una búsqueda.
+    this.maxDurationMs = this.searchTimeoutMs() + 5_000;
     const saved = this.store?.get<number[]>('serpapi:usage')?.value;
     if (Array.isArray(saved)) this.usage.push(...saved.filter((t) => typeof t === 'number').sort((a, b) => a - b));
     // Se olvidan vuelos de fechas pasadas y calendarios de hace más de 14 días.
     const today = this.today();
     this.store?.prune((k, e) =>
-      (k.startsWith('serp:leg:') && k.slice(-10) < today) || (k.startsWith('serp:cal:') && Date.now() - e.at > 14 * 86_400_000),
+      (k.startsWith('serp:leg:') && k.slice(-10) < today) ||
+      ((k.startsWith('serp:cal:') || k.startsWith('serp:days:')) && Date.now() - e.at > 30 * 86_400_000),
     );
   }
 
@@ -117,6 +145,21 @@ export class SerpApiProvider implements FlightProvider {
     return this.monthlyLeft;
   }
 
+  private quotaTimer: NodeJS.Timeout | null = null;
+  /** Tras una búsqueda, consulta el cupo real (SerpApi no cobra lo que sirve de su caché). */
+  private scheduleQuotaSync() {
+    if (!this.syncQuota || this.quotaTimer) return;
+    this.quotaTimer = setTimeout(() => {
+      this.quotaTimer = null;
+      void this.refreshQuota();
+    }, 3_000);
+    this.quotaTimer.unref?.();
+  }
+
+  private searchTimeoutMs() {
+    return this.timeoutMs * 3; // Google Flights puede tardar 20-40 s
+  }
+
   /** Estado del cupo gratuito (para mostrarlo en la web). */
   quota() {
     return { monthlyLeft: this.monthlyLeft, dailyLeft: this.remainingBudget(), dailyBudget: this.cfg.dailyBudget };
@@ -133,19 +176,21 @@ export class SerpApiProvider implements FlightProvider {
       throw new ProviderError(this.id, 'Cupo mensual gratuito de SerpApi agotado. Se renueva el mes que viene.');
     }
     if (this.remainingBudget() <= 0) {
-      throw new ProviderError(this.id, 'Cupo diario de búsquedas gratuitas agotado (SERPAPI_DAILY_BUDGET). Vuelve mañana.');
+      throw new ProviderError(this.id, 'Hoy ya no quedan búsquedas gratis (se renuevan en 24 h).');
     }
     this.usage.push(Date.now());
     if (this.monthlyLeft !== null) this.monthlyLeft--;
-    this.store?.set('serpapi:usage', this.usage);
+    // Se escribe en disco al momento: si el servidor se cierra de golpe, el contador no se pierde.
+    this.store?.set('serpapi:usage', this.usage, Date.now(), { now: true });
     const qs = new URLSearchParams({ engine, api_key: this.cfg.key ?? '', hl: this.cfg.hl, gl: this.cfg.gl, ...params });
     const json = await fetchJson<T>(`${ENDPOINT}?${qs}`, {
       provider: this.id,
-      timeoutMs: this.timeoutMs * 3, // Google Flights puede tardar 20-40 s
+      timeoutMs: this.searchTimeoutMs(),
       signal: ctx.signal,
       // Cada intento gasta cuota: sin reintentos automáticos.
       retries: 0,
     });
+    this.scheduleQuotaSync();
     if (json.error) {
       // "Google Flights hasn't returned any results for this query." no es un fallo: es "sin vuelos".
       if (/no results|hasn't returned any results/i.test(json.error)) return {} as T;
@@ -160,6 +205,8 @@ export class SerpApiProvider implements FlightProvider {
 
   /** Ventanas de calendario ya descargadas (por sentido), compartidas entre meses. */
   private readonly windows = new Map<string, { at: number; data: Promise<Map<string, number>> }>();
+  /** Tramos (ida o vuelta de un día) que se están buscando ahora: dos peticiones a la vez pagan una sola búsqueda. */
+  private readonly legsInFlight = new Map<string, Promise<LegResult>>();
 
   /** Primer y último día que cubre el calendario de Google (desde mañana, CALENDAR_WINDOW_DAYS días). */
   calendarWindow(): { start: string; end: string } {
@@ -173,13 +220,23 @@ export class SerpApiProvider implements FlightProvider {
    * al rango "mañana → +59 días"; rangos que empiezan más tarde o terminan más
    * allá devuelven "sin resultados" (y gastan cuota). Por eso se pide siempre la
    * ventana completa UNA vez por sentido y se reutiliza para todos los meses.
-   * Si Google devuelve un "sin resultados" esporádico se reintenta una vez sin caché.
+   * Si Google falla (a veces dice "sin resultados" sin motivo) NO se reintenta al
+   * momento (gastaría otra búsqueda): se usan los precios guardados y el fallo se
+   * recuerda 60 s.
    */
   private oneWayWindow(from: string, to: string, cabin: CabinClass, currency: string, ctx: ProviderContext): Promise<Map<string, number>> {
     const { start, end } = this.calendarWindow();
-    const key = `${from}-${to}-${cabin}-${currency}-${start}`;
+    const dir = `${from}-${to}-${cabin}-${currency}`;
+    const key = `${dir}-${start}`;
     const hit = this.windows.get(key);
     if (hit && Date.now() - hit.at < WINDOW_TTL_MS) return hit.data;
+    // Tras un reinicio: si el calendario guardado en disco es reciente, se reutiliza sin gastar cupo.
+    const recent = this.store?.get<Record<string, number>>(`serp:cal:${dir}`);
+    if (recent && Date.now() - recent.at < WINDOW_TTL_MS && Object.keys(recent.value).length) {
+      const data = Promise.resolve(new Map(Object.entries(recent.value).filter(([d]) => d >= start)));
+      this.windows.set(key, { at: recent.at, data });
+      return data;
+    }
     const params = {
       departure_id: from,
       arrival_id: to,
@@ -190,18 +247,8 @@ export class SerpApiProvider implements FlightProvider {
       adults: '1',
       travel_class: TRAVEL_CLASS[cabin],
     };
-    // Tras un reinicio: si el calendario guardado en disco es reciente, se reutiliza sin gastar cupo.
-    const recent = this.store?.get<Record<string, number>>(`serp:cal:${from}-${to}-${cabin}-${currency}`);
-    if (recent && Date.now() - recent.at < WINDOW_TTL_MS && Object.keys(recent.value).length) {
-      const data = Promise.resolve(new Map(Object.entries(recent.value).filter(([d]) => d >= start)));
-      this.windows.set(key, { at: recent.at, data });
-      return data;
-    }
     const data = (async () => {
-      let json = await this.call<SerpCalendarResponse>('google_flights_calendar', params, ctx);
-      if (!json.prices?.length && this.remainingBudget() > 0) {
-        json = await this.call<SerpCalendarResponse>('google_flights_calendar', { ...params, no_cache: 'true' }, ctx);
-      }
+      const json = await this.call<SerpCalendarResponse>('google_flights_calendar', params, ctx);
       const map = new Map<string, number>();
       for (const p of json.prices ?? []) {
         if (typeof p.price === 'number' && p.price > 0 && /^\d{4}-\d{2}-\d{2}$/.test(p.outbound_date)) map.set(p.outbound_date, p.price);
@@ -213,7 +260,8 @@ export class SerpApiProvider implements FlightProvider {
           retryable: true,
         });
       }
-      this.store?.set(`serp:cal:${from}-${to}-${cabin}-${currency}`, Object.fromEntries(map));
+      this.store?.set(`serp:cal:${dir}`, Object.fromEntries(map));
+      this.mergeDays(dir, map, Date.now());
       return map;
     })();
     this.windows.set(key, { at: Date.now(), data });
@@ -226,6 +274,41 @@ export class SerpApiProvider implements FlightProvider {
     return data;
   }
 
+  /**
+   * Histórico "último precio conocido por día" de un sentido, con la fecha de
+   * cada precio. Se FUSIONA (no se sobrescribe): una respuesta parcial de Google
+   * no borra días que ya se conocían. También lo alimentan las búsquedas de vuelos.
+   */
+  private mergeDays(dir: string, prices: Iterable<[string, number]>, at: number) {
+    if (!this.store) return;
+    const key = `serp:days:${dir}`;
+    const today = this.today();
+    const days: Record<string, [number, number]> = {};
+    for (const [d, v] of Object.entries(this.store.get<Record<string, [number, number]>>(key)?.value ?? {})) {
+      if (d > today && Array.isArray(v)) days[d] = v;
+    }
+    for (const [d, p] of prices) if (d > today && p > 0) days[d] = [p, at];
+    this.store.set(key, days);
+  }
+
+  /** Últimos precios guardados de un sentido (día → precio y fecha del precio). */
+  private savedDays(dir: string): Map<string, { price: number; at: number }> {
+    const tomorrow = addDays(this.today(), 1);
+    const out = new Map<string, { price: number; at: number }>();
+    // Formato anterior (solo la última ventana completa), por compatibilidad.
+    const legacy = this.store?.get<Record<string, number>>(`serp:cal:${dir}`);
+    for (const [d, p] of Object.entries(legacy?.value ?? {})) {
+      if (d >= tomorrow && typeof p === 'number') out.set(d, { price: p, at: legacy!.at });
+    }
+    for (const [d, v] of Object.entries(this.store?.get<Record<string, [number, number]>>(`serp:days:${dir}`)?.value ?? {})) {
+      if (d >= tomorrow && Array.isArray(v) && typeof v[0] === 'number') {
+        const cur = out.get(d);
+        if (!cur || v[1] >= cur.at) out.set(d, { price: v[0], at: v[1] });
+      }
+    }
+    return out;
+  }
+
   async getDatePairs(req: DatePairRequest, ctx: ProviderContext): Promise<DatePairQuote[]> {
     // Fuera de la ventana de Google no hay calendario: no se gasta ninguna búsqueda.
     if (req.departFrom > this.calendarWindow().end) return [];
@@ -233,26 +316,24 @@ export class SerpApiProvider implements FlightProvider {
       this.windowOrSaved(req.origin, req.destination, req.cabin, req.currency, ctx),
       this.windowOrSaved(req.destination, req.origin, req.cabin, req.currency, ctx),
     ]);
-    const outs = o.map;
-    const ins = i.map;
-    const savedAt = o.savedAt ?? i.savedAt;
-    const stale = o.savedAt != null || i.savedAt != null;
     const pairs: DatePairQuote[] = [];
-    for (const [d, out] of outs) {
+    for (const [d, out] of o.prices) {
       if (d < req.departFrom || d > req.departTo) continue;
       for (let n = req.stayMin; n <= req.stayMax; n++) {
         const r = addDays(d, n);
-        const back = ins.get(r);
+        const back = i.prices.get(r);
         if (back == null) continue;
+        // Precio guardado (la fuente no respondía): se marca y se indica de cuándo es.
+        const savedAts = [o.savedAt.get(d), i.savedAt.get(r)].filter((x): x is number => x != null);
         pairs.push({
           departDate: d,
           returnDate: r,
           pricePerPax: { amount: Math.round((out + back) * 100) / 100, currency: req.currency },
-          priceKind: stale ? 'cached' : this.priceKind,
+          priceKind: savedAts.length ? 'cached' : this.priceKind,
           provider: this.id,
           outboundPerPax: out,
           inboundPerPax: back,
-          ...(stale && savedAt ? { savedAt: new Date(Math.min(o.savedAt ?? Infinity, i.savedAt ?? Infinity)).toISOString() } : {}),
+          ...(savedAts.length ? { savedAt: new Date(Math.min(...savedAts)).toISOString() } : {}),
         });
       }
     }
@@ -265,28 +346,68 @@ export class SerpApiProvider implements FlightProvider {
    */
   private async windowOrSaved(from: string, to: string, cabin: CabinClass, currency: string, ctx: ProviderContext) {
     try {
-      return { map: await this.oneWayWindow(from, to, cabin, currency, ctx), savedAt: null as number | null };
+      return { prices: await this.oneWayWindow(from, to, cabin, currency, ctx), savedAt: new Map<string, number>() };
     } catch (err) {
-      const saved = this.store?.get<Record<string, number>>(`serp:cal:${from}-${to}-${cabin}-${currency}`);
-      const tomorrow = addDays(this.today(), 1);
-      const map = new Map(Object.entries(saved?.value ?? {}).filter(([d, p]) => d >= tomorrow && typeof p === 'number'));
-      if (!saved || map.size === 0) throw err;
-      return { map, savedAt: saved.at };
+      const saved = this.savedDays(`${from}-${to}-${cabin}-${currency}`);
+      if (saved.size === 0) throw err;
+      return {
+        prices: new Map([...saved].map(([d, v]) => [d, v.price])),
+        savedAt: new Map([...saved].map(([d, v]) => [d, v.at])),
+      };
     }
   }
 
-  /** Vuelos solo ida de un día; si Google no está disponible, los últimos guardados. */
-  private async legOrSaved(from: string, to: string, date: string, q: OffersQuery, ctx: ProviderContext) {
-    const key = `serp:leg:${from}-${to}-${q.cabin}-${q.currency}-${date}`;
-    try {
-      const r = await this.oneWayFlights(from, to, date, q, ctx);
-      this.store?.set(key, r);
-      return { ...r, savedAt: null as number | null };
-    } catch (err) {
-      const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null }>(key);
-      if (!saved?.value?.list?.length) throw err;
-      return { list: saved.value.list, url: safeGoogleUrl(saved.value.url), savedAt: saved.at };
-    }
+  private legKey(from: string, to: string, date: string, q: Pick<OffersQuery, 'cabin' | 'currency'>) {
+    return `serp:leg:${from}-${to}-${q.cabin}-${q.currency}-${date}`;
+  }
+
+  /** ¿Hay un tramo guardado lo bastante reciente como para no volver a pagarlo? */
+  private freshLeg(key: string) {
+    const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null }>(key);
+    // Un tramo vacío nunca se reutiliza: Google a veces dice "sin resultados" aunque haya vuelos.
+    return saved && saved.value?.list?.length && Date.now() - saved.at < this.legFreshMs ? saved : null;
+  }
+
+  /**
+   * Búsquedas que gastaría "Ver vuelos" para estas fechas (0, 1 o 2). Un tramo
+   * ya buscado hace poco es gratis; sin cupo no se gasta nada (se usa lo guardado).
+   */
+  offerCost(q: OffersQuery): number {
+    if ((this.monthlyLeft !== null && this.monthlyLeft <= 0) || this.remainingBudget() <= 0) return 0;
+    const legs = [this.legKey(q.origin, q.destination, q.departDate, q), this.legKey(q.destination, q.origin, q.returnDate, q)];
+    return legs.filter((k) => !this.freshLeg(k) && !this.legsInFlight.has(k)).length;
+  }
+
+  /**
+   * Vuelos solo ida de un día. Orden: (1) tramo guardado reciente → gratis;
+   * (2) búsqueda en vivo (compartida si ya hay una en curso); (3) si falla, el
+   * último guardado, marcado como tal. Así cambiar solo la fecha de vuelta no
+   * vuelve a pagar la ida.
+   */
+  private legOrSaved(from: string, to: string, date: string, q: OffersQuery, ctx: ProviderContext): Promise<LegResult> {
+    const key = this.legKey(from, to, date, q);
+    const fresh = this.freshLeg(key);
+    if (fresh) return Promise.resolve({ list: fresh.value.list, url: safeGoogleUrl(fresh.value.url), at: fresh.at, stale: false });
+    const pending = this.legsInFlight.get(key);
+    if (pending) return pending;
+    const p = (async (): Promise<LegResult> => {
+      try {
+        const r = await this.oneWayFlights(from, to, date, q, ctx);
+        const at = Date.now();
+        this.store?.set(key, r, at);
+        // El vuelo más barato del día es un precio real y reciente: actualiza el calendario guardado.
+        if (r.list.length) this.mergeDays(`${from}-${to}-${q.cabin}-${q.currency}`, [[date, r.list[0].price!]], at);
+        return { ...r, at, stale: false };
+      } catch (err) {
+        const saved = this.store?.get<{ list: SerpItinerary[]; url: string | null }>(key);
+        if (!saved?.value?.list?.length) throw err;
+        return { list: saved.value.list, url: safeGoogleUrl(saved.value.url), at: saved.at, stale: true };
+      } finally {
+        this.legsInFlight.delete(key);
+      }
+    })();
+    this.legsInFlight.set(key, p);
+    return p;
   }
 
   /** Vuelos solo ida de un día, los más baratos primero. 1 búsqueda. */
@@ -311,16 +432,26 @@ export class SerpApiProvider implements FlightProvider {
       .filter((it) => typeof it.price === 'number' && it.price > 0 && it.flights?.length)
       .sort((a, b) => a.price! - b.price!)
       .slice(0, this.cfg.maxPerLeg);
+    // Google responde "sin resultados" de forma intermitente incluso en días con vuelos
+    // (comprobado: VLC→IBZ 15-ene dio 8 vuelos y una hora después 0). Se trata como fallo
+    // reintentable: no se guarda y se usan los últimos vuelos guardados si los hay.
+    if (list.length === 0) {
+      throw new ProviderError(this.id, `Google Flights no devolvió vuelos ${from}→${to} del ${date} ahora mismo. Reintenta en un minuto.`, {
+        retryable: true,
+      });
+    }
     return { list, url };
   }
 
   async searchOffers(q: OffersQuery, ctx: ProviderContext): Promise<RoundTripOffer[]> {
+    // Cada tramo se guarda en cuanto llega: si el otro falla, el ya pagado no se pierde
+    // (la próxima vez se reutiliza gratis).
     const [out, back] = await Promise.all([
       this.legOrSaved(q.origin, q.destination, q.departDate, q, ctx),
       this.legOrSaved(q.destination, q.origin, q.returnDate, q, ctx),
     ]);
-    const stale = out.savedAt != null || back.savedAt != null;
-    const fetchedAt = new Date(stale ? Math.min(out.savedAt ?? Infinity, back.savedAt ?? Infinity) : Date.now()).toISOString();
+    const stale = out.stale || back.stale;
+    const fetchedAt = new Date(Math.min(out.at, back.at)).toISOString();
     const offers: RoundTripOffer[] = [];
     for (const o of out.list) {
       for (const r of back.list) {

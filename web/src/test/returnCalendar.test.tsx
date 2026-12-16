@@ -5,7 +5,7 @@ import { ReturnCalendar } from '../components/ReturnCalendar';
 
 const eur = (amount: number) => ({ amount, currency: 'EUR' });
 
-function opt(returnDate: string, out: number | null, back: number | null, total?: number): ReturnOption {
+function opt(returnDate: string, out: number | null, back: number | null, total?: number, tier: ReturnOption['tier'] = null): ReturnOption {
   const t = total ?? (out != null && back != null ? out + back : null);
   return {
     returnDate,
@@ -15,7 +15,7 @@ function opt(returnDate: string, out: number | null, back: number | null, total?
     inbound: back == null ? null : eur(back),
     priceKind: t == null ? null : 'live',
     provider: t == null ? null : 'serpapi',
-    tier: null,
+    tier,
   };
 }
 
@@ -47,12 +47,22 @@ const base = {
 };
 
 describe('Calendario de vuelta', () => {
+  it('marca a la vista los precios guardados u orientativos (≈)', () => {
+    const o = { ...opt('2027-01-12', 14, 13, undefined, 0), priceKind: 'cached' as const };
+    render(<ReturnCalendar {...base} data={data([o])} onSelect={() => {}} />);
+    const b = screen.getByRole('button', { name: /Vuelta el 2027-01-12/ });
+    expect(b.className).toContain('is-approx');
+    expect(b).toHaveTextContent('≈');
+    expect(b.getAttribute('aria-label')).toMatch(/guardado u orientativo/);
+  });
+
   it('cada día muestra el precio de la VUELTA, marca la ida y deja elegir', () => {
     const onSelect = vi.fn();
-    render(<ReturnCalendar {...base} data={data([opt('2027-01-12', 14, 13), opt('2027-01-13', 14, 40)])} onSelect={onSelect} />);
+    render(<ReturnCalendar {...base} data={data([opt('2027-01-12', 14, 13, undefined, 0), opt('2027-01-13', 14, 40, undefined, 4)])} onSelect={onSelect} />);
     expect(screen.getByLabelText('Ida el 2027-01-10')).toHaveTextContent('IDA');
     const d12 = screen.getByRole('button', { name: /Vuelta el 2027-01-12/ });
     expect(d12).toHaveTextContent('13'); // solo la vuelta, no el total (27)
+    expect(d12).toHaveTextContent('2 n'); // noches bajo el círculo
     expect(d12.className).toContain('tier-0');
     expect(screen.getByRole('button', { name: /Vuelta el 2027-01-13/ }).className).toContain('tier-4');
     fireEvent.click(d12);

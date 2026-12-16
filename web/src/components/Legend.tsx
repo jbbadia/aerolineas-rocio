@@ -27,6 +27,12 @@ export function Legend({ thresholds, currency }: { thresholds: number[]; currenc
         <span className="legend-dot tier-none" />
         <span>Sin datos</span>
       </li>
+      <li title="Precio guardado o de Aviasales: no es en vivo y puede haber cambiado">
+        <span className="legend-dot legend-approx" aria-hidden>
+          ≈
+        </span>
+        <span>Guardado / orientativo</span>
+      </li>
     </ul>
   );
 }

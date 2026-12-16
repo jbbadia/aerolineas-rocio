@@ -4,7 +4,13 @@ Comparador de vuelos **de ida y vuelta** con un **calendario visual de precios**
 
 ## Puesta en marcha
 
-Requisitos: **Node.js 22 o superior** (probado con Node 26) y npm.
+**En Windows, sin consola:**
+
+- `configurar.cmd`: asistente para poner tus claves gratuitas (solo la primera vez).
+- `arrancar.cmd`: prepara la web, arranca la app y abre el navegador en http://localhost:8787 cuando está lista.
+- `actualizar.cmd`: descarga la última versión de GitHub. Antes comprueba que estás en `main` y que no hay cambios locales, y nunca toca tus claves ni tus precios guardados.
+
+**Desde la consola.** Requisitos: **Node.js 22.9 o superior** (probado con Node 26) y npm.
 
 ```bash
 npm install
@@ -47,6 +53,22 @@ Todas las claves van en `server/.env` y **nunca llegan al navegador**.
 
 **Cómo funciona con Google Flights:** se combinan **dos billetes solo ida** (ida + vuelta), que es como se suele volar con Ryanair y Vueling. Cada oferta muestra dos botones de reserva: "Reservar ida" y "Reservar vuelta". El calendario de Google solo responde de forma fiable para los próximos ~59 días (comprobado con la API real); los meses posteriores salen de Aviasales o en gris. Al arrancar, el servidor indica en el log qué proveedores están activos. También se ven en la cabecera de la web.
 
+## Usarla desde el móvil fuera de casa (gratis y privado)
+
+Se usa **Tailscale**, una red privada gratuita entre tus dispositivos. Tus claves no salen del PC y nadie más puede gastar tu cupo.
+
+1. Instala Tailscale en el PC ([tailscale.com/download](https://tailscale.com/download)) y en el móvil (App Store o Google Play). Entra con la misma cuenta en los dos.
+2. Arranca la app con `arrancar.cmd`.
+3. En el PC, abre una consola y ejecuta una sola vez:
+   ```
+   tailscale serve --bg 8787
+   ```
+   Te dará una dirección del tipo `https://tu-pc.tu-red.ts.net`.
+4. En el móvil, con Tailscale activado, abre esa dirección. En el menú del navegador, "Añadir a pantalla de inicio" la instala como una app, con el icono de la perrita.
+
+El PC tiene que estar encendido y con la app abierta. La app acepta las direcciones `*.ts.net`; si usas otro nombre, añádelo en `ALLOWED_HOSTS` (en `server/.env`). **No abras el puerto 8787 a Internet**: cualquiera podría gastar tu cupo.
+
+
 ### Si se acaba el cupo gratuito
 
 1. **Precios guardados.** Cada precio que llega de Google Flights se guarda en `server/data/precios-guardados.json` (fuera de git). Si se agota el cupo o Google falla, la app muestra los últimos precios guardados, marcados como guardados, con un aviso y la fecha. Un reinicio tampoco gasta búsquedas: el calendario guardado se reutiliza durante 12 h.
@@ -67,6 +89,7 @@ Otras variables, todas con valores por defecto (en `server/.env.example`):
 - `CACHE_TTL_OFFERS_MIN`
 - `PROVIDER_TIMEOUT_MS`
 - `CORS_ORIGIN`
+- `ALLOWED_HOSTS`: nombres de host extra desde los que se puede usar la app, separados por comas (los `*.ts.net` de Tailscale ya se aceptan)
 - `DATA_FILE`: dónde se guardan los últimos precios; por defecto `server/data/precios-guardados.json`
 
 ## Qué funciona de verdad y qué necesita credenciales

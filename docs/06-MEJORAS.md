@@ -54,3 +54,26 @@ Los votos son cuántos de los 4 agentes pusieron cada propuesta en su top 6.
 - Scraping o APIs privadas de aerolíneas.
 - Varias cuentas gratuitas de SerpApi.
 - Duffel, Amadeus y Kiwi como fuentes principales: no incluyen Ryanair, se cierran o solo admiten socios.
+
+## Estado: implementado el 16-12-2026
+
+| # | Propuesta | Estado |
+|---|---|---|
+| 1 | S1. Plazos de espera | ✅ Cada proveedor declara `maxDurationMs` y el servicio nunca corta antes. Test con un proveedor lento. |
+| 2 | D1 + S5. Caché por tramo | ✅ Un tramo buscado hace menos de 30 min se reutiliza gratis, también con otro número de adultos. Dos peticiones a la vez del mismo tramo pagan una sola búsqueda. Cada tramo se guarda en cuanto llega. |
+| 3 | S3. Bloquear otras webs | ✅ Se comprueban `Host`, `Origin` y `Sec-Fetch-Site`, y se aceptan `*.ts.net` y `ALLOWED_HOSTS`. Comprobado en real: las otras webs y el DNS rebinding reciben 403. |
+| 4 | UX1 + D4 + A6. Cupo visible | ✅ `GET /api/offers/cost` y el aviso "Gasta N de tus M de hoy" / "Gratis: ya buscado". El cupo viaja en `meta` y se ajusta con `account.json` tras cada búsqueda. Comprobado en real: coste anunciado 1, coste real 1. |
+| 5 | UX2. Precios guardados marcados | ✅ `≈` y borde discontinuo en el círculo, en la leyenda y en el texto para lectores de pantalla. |
+| 6 | A1 + S7. Arranque y actualizar | ✅ `arrancar.cmd` (un proceso en :8787, comprueba Node y abre el navegador cuando la app responde), `actualizar.cmd` con salvaguardas, LICENSE MIT, SECURITY.md y `engines.node`. |
+| 7 | A2a + UX3. Móvil | ✅ Manifest para instalar la app, guía de Tailscale en el README y desplazamiento al total en el móvil. Instalar Tailscale lo tiene que hacer el usuario. |
+| 8 | S2. CI | ✅ GitHub Actions (typecheck, tests y build en Ubuntu y Windows) y dependabot. |
+| 9 | D3. Calendario día a día | ✅ `serp:days` se fusiona por día con la fecha de cada precio y lo alimentan también las búsquedas de vuelos. Se quitó el reintento inmediato con `no_cache` (D5). |
+| 10 | A3 + A4 + UX5 | ✅ `MonthCalendar` común a los dos calendarios. Colores de la vuelta calculados en el servidor y noches bajo cada círculo. La vuelta **no** se preselecciona, para respetar el flujo pedido por el usuario. |
+| extra | S4 | ✅ El almacén reintenta el renombrado en Windows (EPERM/EBUSY), escribe el contador de cupo al momento y guarda al cerrar la ventana. |
+| extra | S6 | ✅ La web usa el "hoy" del servidor (`/api/providers` → `today`). |
+| extra | UX4 | ✅ Si un mes no tiene precios, se muestra un aviso con enlaces a Google Flights y Skyscanner para ese mes. |
+| extra | UX7 (parte) | ✅ Cambiar pasajeros, clase o estancia ya no borra la ida y la vuelta elegidas. |
+
+**Hallazgo nuevo en la prueba real:** `google_flights` también responde "sin resultados" de forma intermitente. VLC→IBZ del 15-ene dio 8 vuelos y una hora después 0. Por eso un tramo vacío se trata como fallo reintentable: no se guarda y se usan los últimos vuelos buenos si los hay.
+
+**Pendiente (no acordado o requiere datos):** D2 (Travelpayouts solo ida, hay que medir antes cuántos datos da), D6 (`price_insights`), UX6 (lenguaje técnico en algunos mensajes), UX7 (historial "ayer → hoy").

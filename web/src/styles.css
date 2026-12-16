@@ -1109,3 +1109,35 @@ code {
   white-space: nowrap;
   border: 0;
 }
+
+/* Precio guardado u orientativo: borde discontinuo y "≈" */
+.pc.is-approx .pc-dot {
+  outline: 2px dashed rgb(0 0 0 / 0.35);
+  outline-offset: -4px;
+}
+.pc.is-approx .pc-price span {
+  margin-right: 1px;
+  font-weight: 400;
+}
+.legend-approx {
+  display: inline-grid;
+  place-items: center;
+  font-size: 0.7rem;
+  line-height: 1;
+  background: transparent !important;
+  border: 2px dashed var(--muted);
+}
+
+/* Aviso de cupo bajo "Ver vuelos" */
+.cost-hint {
+  margin: 6px 0 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+  text-align: center;
+}
+.cost-free {
+  color: #15803d;
+}
+.cost-out {
+  color: #b45309;
+}

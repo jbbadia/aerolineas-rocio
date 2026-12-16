@@ -44,11 +44,13 @@ export class JsonStore {
     return e ? { at: e.at, value: e.value as T } : null;
   }
 
-  set(key: string, value: unknown, at = Date.now()) {
+  /** Guarda un valor. `now: true` lo escribe en disco al momento (p. ej. el contador de cupo). */
+  set(key: string, value: unknown, at = Date.now(), opts: { now?: boolean } = {}) {
     this.data.delete(key);
     this.data.set(key, { at, value });
     while (this.data.size > this.maxEntries) this.data.delete(this.data.keys().next().value!);
-    this.scheduleSave();
+    if (opts.now) this.safeFlush();
+    else this.scheduleSave();
   }
 
   delete(key: string) {
@@ -75,18 +77,31 @@ export class JsonStore {
     mkdirSync(dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
     writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.data)));
-    renameSync(tmp, this.file);
+    // En Windows el antivirus u OneDrive pueden bloquear el fichero un instante (EPERM/EBUSY): se reintenta.
+    for (let i = 0; ; i++) {
+      try {
+        renameSync(tmp, this.file);
+        return;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (i >= 4 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50 * 2 ** i);
+      }
+    }
+  }
+
+  /** flush() que nunca lanza: un fallo de disco solo se registra. */
+  safeFlush() {
+    try {
+      this.flush();
+    } catch (err) {
+      console.error('[store] no se pudo guardar:', (err as Error).message);
+    }
   }
 
   private scheduleSave() {
     if (!this.file || this.timer) return;
-    this.timer = setTimeout(() => {
-      try {
-        this.flush();
-      } catch (err) {
-        console.error('[store] no se pudo guardar:', (err as Error).message);
-      }
-    }, 1000);
+    this.timer = setTimeout(() => this.safeFlush(), 1000);
     this.timer.unref();
   }
 }

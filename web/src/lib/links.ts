@@ -71,3 +71,30 @@ export function externalSearches(t: Trip): ExternalSearch[] {
     },
   ];
 }
+
+/**
+ * Enlaces para ver un MES entero en webs externas (cuando las fuentes gratuitas
+ * no tienen precios de ese mes). Solo enlaces, sin leer nada de esas webs.
+ */
+export function monthSearches(origin: string, destination: string, month: string): ExternalSearch[] {
+  const o = origin.toUpperCase();
+  const d = destination.toUpperCase();
+  const [y, m] = month.split('-');
+  const name = new Intl.DateTimeFormat('es-ES', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(y), Number(m) - 1, 1)));
+  const yymm = `${y.slice(2)}${m}`;
+  const google = new URLSearchParams({ q: `Vuelos de ${o} a ${d} en ${name} de ${y}`, hl: 'es', curr: 'EUR' });
+  return [
+    {
+      id: 'google',
+      label: 'Google Flights',
+      url: `https://www.google.com/travel/flights?${google}`,
+      note: `Precios de ${name} en Google Flights`,
+    },
+    {
+      id: 'skyscanner',
+      label: 'Skyscanner',
+      url: `https://www.skyscanner.es/transporte/vuelos/${o.toLowerCase()}/${d.toLowerCase()}/${yymm}/${yymm}/?rtn=1`,
+      note: `Mes completo de ${name} en Skyscanner`,
+    },
+  ];
+}

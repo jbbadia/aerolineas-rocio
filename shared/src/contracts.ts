@@ -209,6 +209,14 @@ export interface ResponseMeta {
   warnings: string[];
   demo: boolean;
   generatedAt: string;
+  /** Cupo gratuito de búsquedas en vivo tras esta respuesta (si alguna fuente tiene cupo). */
+  quota?: ProviderQuota;
+}
+
+export interface OffersCostResponse {
+  /** Búsquedas de cupo que gastaría "Ver vuelos" para estas fechas (0 = gratis). */
+  cost: number;
+  quota?: ProviderQuota;
 }
 
 export interface CalendarResponse extends ResponseMeta {
@@ -253,6 +261,8 @@ export interface ProviderQuota {
 export interface ProvidersResponse {
   providers: ProviderInfo[];
   demoMode: boolean;
+  /** "Hoy" según el servidor (APP_TIMEZONE): la web usa el mismo día que el servidor. */
+  today?: string;
 }
 
 export interface Airport {

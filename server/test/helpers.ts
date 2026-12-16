@@ -69,6 +69,7 @@ export function testConfig(over: Partial<AppConfig> = {}): AppConfig {
     duffel: { token: null, enabled: false },
     ttl: { calendarMs: 60_000, offersMs: 60_000, emptyMs: 1_000 },
     providerTimeoutMs: 2_000,
+    allowedHosts: [],
     ...over,
   };
 }

@@ -37,9 +37,11 @@ try {
   process.exit(1);
 }
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+// Al cerrar (Ctrl+C, cerrar la ventana en Windows = SIGHUP/SIGBREAK) se guarda lo pendiente.
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
   process.on(sig, () => {
-    store.flush();
+    store.safeFlush();
     void app.close().then(() => process.exit(0));
   });
 }
+process.on('exit', () => store.safeFlush());

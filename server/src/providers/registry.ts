@@ -58,7 +58,12 @@ export function buildRegistry(cfg: AppConfig, opts: { store?: JsonStore } = {}):
   return new ProviderRegistry(
     [
       new TravelpayoutsProvider(cfg.travelpayouts, cfg.providerTimeoutMs),
-      new SerpApiProvider(cfg.serpapi, cfg.providerTimeoutMs, { today: () => todayISO(new Date(), cfg.timeZone), store: opts.store }),
+      new SerpApiProvider(cfg.serpapi, cfg.providerTimeoutMs, {
+        today: () => todayISO(new Date(), cfg.timeZone),
+        store: opts.store,
+        legFreshMs: cfg.ttl.offersMs,
+        syncQuota: Boolean(opts.store),
+      }),
       new DuffelProvider(cfg.duffel, cfg.providerTimeoutMs),
       new DemoProvider(),
     ],

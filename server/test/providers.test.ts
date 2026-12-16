@@ -197,17 +197,13 @@ describe('SerpApi (Google Flights)', () => {
     expect(m.calls).toHaveLength(2);
   });
 
-  it('calendario: si Google dice "sin resultados" reintenta una vez sin caché', async () => {
+  it('calendario: si Google dice "sin resultados" NO reintenta al momento (no gasta otra búsqueda)', async () => {
     const cal = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 }, 2000, { today: () => '2027-06-01' });
-    const m = mockFetch((url) =>
-      url.searchParams.get('no_cache') === 'true'
-        ? { prices: [{ outbound_date: '2027-06-10', price: 14 }] }
-        : { error: "Google Flights Calendar hasn't returned any results for this query." },
-    );
+    const m = mockFetch(() => ({ error: "Google Flights Calendar hasn't returned any results for this query." }));
     restore = m.restore;
-    await cal.getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx);
-    expect(m.calls).toHaveLength(4); // 2 sentidos × (normal + no_cache)
-    expect(m.calls.filter((u) => u.searchParams.get('no_cache') === 'true')).toHaveLength(2);
+    await expect(cal.getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx)).rejects.toThrow(/Reintenta/);
+    expect(m.calls).toHaveLength(2); // una por sentido, sin no_cache
+    expect(m.calls.some((u) => u.searchParams.get('no_cache'))).toBe(false);
   });
 
   it('calendario: si Google sigue sin responder es un fallo reintentable, no "sin precios"', async () => {
@@ -232,7 +228,8 @@ describe('SerpApi (Google Flights)', () => {
 
       m = outOfSearches();
       restore = m.restore;
-      const b = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' }); // p. ej. tras reiniciar
+      // p. ej. al día siguiente (los tramos guardados ya no cuentan como recientes)
+      const b = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01', legFreshMs: 0 });
       const old = await b.searchOffers(q, ctx);
       expect(old).toHaveLength(fresh.length);
       expect(old.every((o) => o.priceKind === 'cached')).toBe(true);
@@ -278,6 +275,64 @@ describe('SerpApi (Google Flights)', () => {
       expect(pairs.map((p) => `${p.departDate}>${p.returnDate}:${p.priceKind}`)).toEqual(['2027-06-10>2027-06-12:live']);
     });
 
+    it('D1: cambiar solo la vuelta no vuelve a pagar la ida; offerCost lo anticipa', async () => {
+      const store = new JsonStore(null);
+      const a = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' });
+      const m = oneWayMock();
+      restore = m.restore;
+      expect(a.offerCost(q)).toBe(2);
+      await a.searchOffers(q, ctx);
+      expect(m.calls).toHaveLength(2);
+      expect(a.offerCost(q)).toBe(0); // ya buscado: gratis
+      const otherReturn = { ...q, returnDate: '2027-06-14' };
+      expect(a.offerCost(otherReturn)).toBe(1); // solo la nueva vuelta
+      await a.searchOffers(otherReturn, ctx);
+      expect(m.calls).toHaveLength(3);
+      expect(m.calls[2].searchParams.get('departure_id')).toBe('IBZ');
+      // 2 adultos: mismo tramo (se busca siempre con 1 adulto) ⇒ gratis
+      await a.searchOffers({ ...q, adults: 2 }, ctx);
+      expect(m.calls).toHaveLength(3);
+    });
+
+    it('D1: dos peticiones simultáneas del mismo tramo pagan una sola búsqueda', async () => {
+      const a = new SerpApiProvider(cfg, 2000, { store: new JsonStore(null) });
+      const m = oneWayMock();
+      restore = m.restore;
+      await Promise.all([a.searchOffers(q, ctx), a.searchOffers(q, ctx)]);
+      expect(m.calls).toHaveLength(2);
+    });
+
+    it('D3: el calendario guardado se fusiona día a día y lo actualizan las búsquedas de vuelos', async () => {
+      const store = new JsonStore(null);
+      const a = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' });
+      let m = mockFetch((url) =>
+        url.searchParams.get('departure_id') === 'VLC'
+          ? { prices: [{ outbound_date: '2027-06-10', price: 50 }, { outbound_date: '2027-06-11', price: 20 }] }
+          : { prices: [{ outbound_date: '2027-06-13', price: 30 }] },
+      );
+      restore = m.restore;
+      await a.getDatePairs(pairReq('2027-06-01', '2027-06-30'), ctx);
+      restore();
+      // La búsqueda de vuelos del 10 encuentra un precio más reciente (14 €) para ese día.
+      m = oneWayMock();
+      restore = m.restore;
+      await a.searchOffers(q, ctx);
+      restore();
+      // Sin cupo ni calendario reciente: se usa lo guardado, con el precio actualizado del día 10.
+      m = outOfSearches();
+      restore = m.restore;
+      const old = Date.now() - 13 * 3_600_000;
+      store.set('serp:cal:VLC-IBZ-economy-EUR', store.get('serp:cal:VLC-IBZ-economy-EUR')!.value, old);
+      store.set('serp:cal:IBZ-VLC-economy-EUR', store.get('serp:cal:IBZ-VLC-economy-EUR')!.value, old);
+      const b = new SerpApiProvider(cfg, 2000, { store, today: () => '2027-06-01' });
+      const pairs = await b.getDatePairs(pairReq('2027-06-10', '2027-06-11'), ctx);
+      const p10 = pairs.find((p) => p.departDate === '2027-06-10' && p.returnDate === '2027-06-13')!;
+      expect(p10.outboundPerPax).toBe(14);
+      expect(p10.inboundPerPax).toBe(13); // la vuelta del 13 también se actualizó con la búsqueda de vuelos
+      expect(p10.priceKind).toBe('cached');
+      expect(pairs.some((p) => p.departDate === '2027-06-11')).toBe(true); // no se pierden días
+    });
+
     it('sin nada guardado, el error llega tal cual', async () => {
       const m = outOfSearches();
       restore = m.restore;
@@ -312,7 +367,7 @@ describe('SerpApi (Google Flights)', () => {
     restore = m.restore;
     await tiny.searchOffers(q, ctx);
     expect(m.calls).toHaveLength(2);
-    await expect(tiny.searchOffers(q, ctx)).rejects.toThrow(/Cupo diario/);
+    await expect(tiny.searchOffers({ ...q, departDate: '2027-06-11' }, ctx)).rejects.toThrow(/no quedan búsquedas/);
     expect(m.calls).toHaveLength(2);
   });
 
@@ -340,9 +395,26 @@ describe('SerpApi (Google Flights)', () => {
     flight_number: num,
   });
 
-  it('"sin resultados" no es un error', async () => {
-    restore = mockFetch(() => ({ error: "Google Flights hasn't returned any results for this query." })).restore;
-    expect(await serp.searchOffers(q, ctx)).toEqual([]);
+  it('"sin resultados" de Google es un fallo reintentable: no se guarda ni se reutiliza como "sin vuelos"', async () => {
+    const store = new JsonStore(null);
+    const s1 = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 }, 2000, { store });
+    let m = mockFetch(() => ({ error: "Google Flights hasn't returned any results for this query." }));
+    restore = m.restore;
+    await expect(s1.searchOffers(q, ctx)).rejects.toThrow(/Reintenta/);
+    expect(s1.offerCost(q)).toBe(2); // nada guardado: volver a buscar sigue costando
+    restore();
+    // Un minuto después Google sí responde: se obtienen los vuelos.
+    m = oneWayMock();
+    restore = m.restore;
+    expect((await s1.searchOffers(q, ctx)).length).toBeGreaterThan(0);
+    restore();
+    // Si vuelve a fallar más tarde, se usan los últimos vuelos buenos (marcados como guardados).
+    m = mockFetch(() => ({ error: "Google Flights hasn't returned any results for this query." }));
+    restore = m.restore;
+    const s2 = new SerpApiProvider({ key: 'secret', maxPerLeg: 8, hl: 'es', gl: 'es', dailyBudget: 100 }, 2000, { store, legFreshMs: 0 });
+    const old = await s2.searchOffers(q, ctx);
+    expect(old.length).toBeGreaterThan(0);
+    expect(old.every((o) => o.priceKind === 'cached')).toBe(true);
   });
 
   it('el equipaje solo se informa si la fuente lo dice', () => {

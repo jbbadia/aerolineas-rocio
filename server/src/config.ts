@@ -22,6 +22,8 @@ export interface AppConfig {
   duffel: { token: string | null; enabled: boolean };
   ttl: { calendarMs: number; offersMs: number; emptyMs: number };
   providerTimeoutMs: number;
+  /** Nombres de host extra desde los que se puede usar la app (p. ej. el de Tailscale). */
+  allowedHosts: string[];
 }
 
 function str(name: string): string | null {
@@ -73,6 +75,10 @@ export function loadConfig(): AppConfig {
       emptyMs: 5 * 60_000,
     },
     providerTimeoutMs: int('PROVIDER_TIMEOUT_MS', 15_000, 1_000, 60_000),
+    allowedHosts: (str('ALLOWED_HOSTS') ?? '')
+      .split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean),
   };
 }
 
