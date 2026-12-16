@@ -118,7 +118,9 @@ export default function App() {
     returns.current?.options.find((o) => o.outbound)?.outbound ?? calendar.current?.days.find((d) => d.date === depart)?.outbound ?? null;
   // Lo que decía el círculo de la ida en el calendario (total más barato y con qué vuelta).
   const departDay = calendar.current?.days.find((d) => d.date === depart);
-  const fromCalendar = departDay?.price && departDay.bestReturnDate ? { total: departDay.price, returnDate: departDay.bestReturnDate } : null;
+  const fromCalendar =
+    departDay?.price && departDay.bestReturnDate && departDay.shows !== 'outbound' ? { total: departDay.price, returnDate: departDay.bestReturnDate } : null;
+  const idaMode = calendar.current?.days.some((d) => d.shows === 'outbound') ?? false;
   const demo = providers.data?.demoMode ?? calendar.current?.demo ?? false;
 
   return (
@@ -221,8 +223,10 @@ export default function App() {
                   <li>Consulta los <strong>vuelos concretos</strong> y reserva.</li>
                 </ol>
                 <p className="muted small">
-                  Cada círculo muestra el precio total ida y vuelta más bajo encontrado con salida ese día. Los colores se calculan comparando
-                  los precios del mes.
+                  {idaMode
+                    ? 'Con «Cualquier día», cada círculo muestra el precio de la ida más barata de ese día; al elegirla ves el precio de cada vuelta y el total.'
+                    : 'Cada círculo muestra el precio total ida y vuelta más bajo encontrado con salida ese día.'}{' '}
+                  Los colores se calculan comparando los precios del mes.
                 </p>
               </section>
               </>

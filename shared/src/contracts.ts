@@ -180,8 +180,15 @@ export interface PriceInsight {
 
 export interface CalendarDay {
   date: string; // fecha de ida
-  /** Precio total ida y vuelta más bajo con salida ese día (para la estancia pedida). */
+  /**
+   * Precio que se pinta en el círculo: el total ida y vuelta más bajo con salida ese día
+   * (para la estancia pedida) o, con «Cualquier día», el de la IDA más barata (ver `shows`).
+   */
   price: Money | null;
+  /** Qué es `price`: 'total' (ida y vuelta) u 'outbound' (solo la ida). Sin valor = total. */
+  shows?: 'total' | 'outbound';
+  /** Total ida y vuelta más bajo con salida ese día. */
+  total?: Money | null;
   bestReturnDate: string | null;
   priceKind: PriceKind | null;
   provider: string | null;

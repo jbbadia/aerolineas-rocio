@@ -94,19 +94,54 @@ export class SearchService {
       if (!cur || p.amountPerPax < cur.amountPerPax) bestByDay.set(p.departDate, p);
     }
 
-    const prices = [...bestByDay.values()].map((p) => p.amountPerPax * q.adults);
+    // «Cualquier día»: el círculo muestra el precio de la IDA más barata de ese día (la vuelta
+    // se elige después). Si la fuente no separa ida y vuelta, se muestra el total.
+    const outboundMode = q.flex === 'any' && q.stayMin == null && q.stayMax == null;
+    const idaByDay = new Map<string, PairBest>();
+    if (outboundMode) {
+      for (const p of pairs) {
+        if (p.outboundPerPax == null || !matchesStay(p.departDate, p.returnDate, q.flex, stay)) continue;
+        const cur = idaByDay.get(p.departDate);
+        if (!cur || p.outboundPerPax < cur.outboundPerPax!) idaByDay.set(p.departDate, p);
+      }
+    }
+    const shownPerPax = (date: string) => {
+      const ida = idaByDay.get(date);
+      return ida ? ida.outboundPerPax! : bestByDay.get(date)?.amountPerPax;
+    };
+
+    const prices = [...bestByDay.keys()].map((d) => shownPerPax(d)! * q.adults);
     const thresholds = computeThresholds(prices);
     const days: CalendarDay[] = daysInMonth(q.month).map((date) => {
       const b = date >= today ? bestByDay.get(date) : undefined;
       if (!b) return { date, price: null, bestReturnDate: null, priceKind: null, provider: null, tier: null };
-      const amount = round2(b.amountPerPax * q.adults);
+      const total = { amount: round2(b.amountPerPax * q.adults), currency: q.currency };
+      const ida = idaByDay.get(date);
+      if (ida) {
+        const amount = round2(ida.outboundPerPax! * q.adults);
+        return {
+          date,
+          price: { amount, currency: q.currency },
+          shows: 'outbound' as const,
+          total,
+          bestReturnDate: b.returnDate,
+          priceKind: ida.priceKind,
+          provider: ida.provider,
+          tier: tierFor(amount, thresholds),
+          outbound: { amount, currency: q.currency },
+          was: null,
+          outboundFlight: ida.outboundFlight ?? null,
+        };
+      }
       return {
         date,
-        price: { amount, currency: q.currency },
+        price: total,
+        shows: 'total' as const,
+        total,
         bestReturnDate: b.returnDate,
         priceKind: b.priceKind,
         provider: b.provider,
-        tier: tierFor(amount, thresholds),
+        tier: tierFor(total.amount, thresholds),
         outbound: legMoney(b.outboundPerPax, q.adults, q.currency),
         was: dropMoney(b, q.adults, q.currency),
         outboundFlight: b.outboundFlight ?? null,

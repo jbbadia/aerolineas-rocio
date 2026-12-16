@@ -1,5 +1,5 @@
 import type { CalendarResponse } from '@rocio/shared';
-import { dateLong, flightLabel, monthTitle } from '../lib/format';
+import { dateLong, flightLabel, money, monthTitle } from '../lib/format';
 import { cheapestBy, MonthCalendar } from './MonthCalendar';
 import { PriceCircle } from './PriceCircle';
 
@@ -25,13 +25,21 @@ export function PriceCalendar({ month, data, loading, error, selectedDate, onSel
   const byDate = new Map((days ?? []).map((d) => [d.date, d]));
   const cheapest = cheapestBy(days ?? [], (d) => d.price?.amount);
   const withPrice = (days ?? []).filter((d) => d.price).length;
+  const idaMode = (days ?? []).some((d) => d.shows === 'outbound');
+  const mixed = idaMode && (days ?? []).some((d) => d.price && d.shows !== 'outbound');
 
   return (
     <MonthCalendar
       id="cal-title"
       month={month}
       title={monthTitle(month)}
-      subtitle={data?.stay ? `Precio total ida y vuelta · estancias de ${data.stay.min}–${data.stay.max} noches` : 'Precio total ida y vuelta'}
+      subtitle={
+        idaMode
+          ? `Precio de la ida más barata de cada día${mixed ? ' (o total ida y vuelta si la fuente no lo separa)' : ''}`
+          : data?.stay
+            ? `Precio total ida y vuelta · estancias de ${data.stay.min}–${data.stay.max} noches`
+            : 'Precio total ida y vuelta'
+      }
       error={error}
       skeleton={loading && !days}
       refreshing={loading && Boolean(days)}
@@ -51,7 +59,12 @@ export function PriceCalendar({ month, data, loading, error, selectedDate, onSel
             highlighted={cheapest?.date === date}
             ariaLabel={`Salida el ${date}`}
             note={
-              [d?.bestReturnDate && `total volviendo el ${dateLong(d.bestReturnDate)}`, d?.outboundFlight && `ida: ${flightLabel(d.outboundFlight)}`]
+              [
+                d?.shows === 'outbound'
+                  ? `solo la ida${d.total && d.bestReturnDate ? `; total desde ${money(d.total)} volviendo el ${dateLong(d.bestReturnDate)}` : ''}`
+                  : d?.bestReturnDate && `total volviendo el ${dateLong(d.bestReturnDate)}`,
+                d?.outboundFlight && `ida: ${flightLabel(d.outboundFlight)}`,
+              ]
                 .filter(Boolean)
                 .join(' · ') || null
             }
