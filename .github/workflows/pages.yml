@@ -56,6 +56,8 @@ jobs:
         env:
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
           SERPAPI_KEY_2: ${{ secrets.SERPAPI_KEY_2 }}
+          SERPAPI1_KEY: ${{ secrets.SERPAPI1_KEY }}
+          SERPAPI2_KEY: ${{ secrets.SERPAPI2_KEY }}
           TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
           TRAVELPAYOUTS_MARKER: ${{ secrets.TRAVELPAYOUTS_MARKER }}
           SNAPSHOT_ROUTES: VLC-IBZ

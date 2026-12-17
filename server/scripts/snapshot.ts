@@ -69,6 +69,7 @@ if (!prev && firstPublish && existsSync(out)) {
   if (prev) console.log(`Copia del repositorio: ${prev.generatedAt}`);
 }
 
+const SERP_KEY_VARS = ['SERPAPI_KEY', 'SERPAPI1_KEY', 'SERPAPI2_KEY', 'SERPAPI_KEY_2'];
 const cfg = loadConfig();
 const routes = (process.env.SNAPSHOT_ROUTES ?? 'VLC-IBZ')
   .split(',')
@@ -80,8 +81,8 @@ let snap: Snapshot | null = prev
   : null;
 if (refresh) {
   // Sin límite diario aquí: el gasto lo fijan el tope mensual de la copia y SNAPSHOT_MIN_QUOTA.
-  // Hasta dos claves de SerpApi: se usa la primera que tenga cupo; si no, la segunda.
-  const keys = [cfg.serpapi.key, process.env.SERPAPI_KEY_2?.trim() || null].filter((k): k is string => Boolean(k));
+  // Varias claves de SerpApi: se usa la primera que tenga cupo; si no, la siguiente.
+  const keys = [...new Set(SERP_KEY_VARS.map((v) => process.env[v]?.trim()).filter((k): k is string => Boolean(k)))];
   const minQuota = num(process.env.SNAPSHOT_MIN_QUOTA, 40);
   let serp: SerpApiProvider | null = null;
   for (const [i, key] of keys.entries()) {
@@ -118,7 +119,7 @@ if (!snap) {
 }
 const json = JSON.stringify(SnapshotSchema.parse(snap));
 // Defensa: la copia nunca debe contener una clave.
-for (const secret of [process.env.SERPAPI_KEY, process.env.SERPAPI_KEY_2, process.env.TRAVELPAYOUTS_TOKEN]) {
+for (const secret of [...SERP_KEY_VARS.map((v) => process.env[v]), process.env.TRAVELPAYOUTS_TOKEN]) {
   if (secret && secret.length > 6 && json.includes(secret)) {
     console.error('La copia contiene una clave: no se publica.');
     process.exit(1);
