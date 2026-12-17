@@ -1060,6 +1060,15 @@ code {
   padding: 4px 10px;
   font-size: 0.85rem;
 }
+/* Días anteriores a la ida en el paso 2: no se puede volver, sin círculo. */
+.pc-before .pc-top {
+  opacity: 0.35;
+}
+.pc-before .pc-dot {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
 .pc-depart .pc-dot {
   background: #1d4ed8;
   color: #fff;

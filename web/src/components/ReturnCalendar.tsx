@@ -90,6 +90,15 @@ export function ReturnCalendar({ month, departDate, departPrice, fromCalendar, s
             </div>
           );
         }
+        // Antes de la ida no se puede volver: sin círculo, para que no parezca que falta el precio.
+        if (date < departDate) {
+          return (
+            <div className="pc pc-lg pc-before" aria-hidden="true">
+              <span className="pc-top">{day}</span>
+              <span className="pc-dot" />
+            </div>
+          );
+        }
         const o = byDate.get(date);
         const price = o ? returnCirclePrice(o).price : null;
         const outOfStay = Boolean(o && stay && (o.nights < stay.min || o.nights > stay.max));
@@ -105,7 +114,6 @@ export function ReturnCalendar({ month, departDate, departPrice, fromCalendar, s
             priceKind={o?.priceKind ?? null}
             selected={date === selected}
             highlighted={cheapest?.returnDate === date}
-            disabled={date < departDate}
             ariaLabel={`Vuelta el ${dateLong(date)}${o ? `, ${nightsLabel(o.nights)}` : ''}`}
             flights={o?.hasFlights === true}
             note={o?.inboundFlight ? `vuelta: ${flightLabel(o.inboundFlight)}` : null}

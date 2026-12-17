@@ -67,8 +67,8 @@ describe('Calendario de vuelta', () => {
     expect(screen.getByRole('button', { name: /Vuelta el [^,]+, 13 ene\b/ }).className).toContain('tier-4');
     fireEvent.click(d12);
     expect(onSelect).toHaveBeenCalledWith('2027-01-12');
-    // Días anteriores a la ida: no se pueden elegir.
-    expect(screen.getByRole('button', { name: /Vuelta el [^,]+, 5 ene\b/ })).toBeDisabled();
+    // Antes de la ida no se puede volver: no hay botón ni círculo de precio.
+    expect(screen.queryByRole('button', { name: /Vuelta el [^,]+, 5 ene\b/ })).not.toBeInTheDocument();
   });
 
   it('si la fuente no separa ida y vuelta, muestra el total y lo indica', () => {
