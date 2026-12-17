@@ -80,7 +80,20 @@ let snap: Snapshot | null = prev
   : null;
 if (refresh) {
   // Sin límite diario aquí: el gasto lo fijan el tope mensual de la copia y SNAPSHOT_MIN_QUOTA.
-  const serp = cfg.serpapi.key ? new SerpApiProvider({ ...cfg.serpapi, dailyBudget: null }, cfg.providerTimeoutMs) : null;
+  // Hasta dos claves de SerpApi: se usa la primera que tenga cupo; si no, la segunda.
+  const keys = [cfg.serpapi.key, process.env.SERPAPI_KEY_2?.trim() || null].filter((k): k is string => Boolean(k));
+  const minQuota = num(process.env.SNAPSHOT_MIN_QUOTA, 40);
+  let serp: SerpApiProvider | null = null;
+  for (const [i, key] of keys.entries()) {
+    const candidate = new SerpApiProvider({ ...cfg.serpapi, key, dailyBudget: null }, cfg.providerTimeoutMs);
+    serp ??= candidate; // si ninguna tiene cupo, queda la primera y refreshSnapshot lo explica en el registro
+    const left = await candidate.refreshQuota();
+    console.log(`Clave SerpApi ${i + 1}: ${left === null ? 'cupo desconocido' : `${left} búsquedas`}`);
+    if (left !== null && left > minQuota) {
+      serp = candidate;
+      break;
+    }
+  }
   const tp = cfg.travelpayouts.token ? new TravelpayoutsProvider(cfg.travelpayouts, cfg.providerTimeoutMs) : null;
   snap = await refreshSnapshot(
     prev,
@@ -88,8 +101,9 @@ if (refresh) {
     {
       routes,
       timeZone: cfg.timeZone,
-      minQuotaLeft: num(process.env.SNAPSHOT_MIN_QUOTA, 40),
-      monthlyMax: num(process.env.SNAPSHOT_MONTHLY_MAX, 200),
+      minQuotaLeft: minQuota,
+      // El tope mensual se aplica al conjunto: con dos claves, el doble.
+      monthlyMax: num(process.env.SNAPSHOT_MONTHLY_MAX, 200) * Math.max(1, keys.length),
       fillMaxPerRun: num(process.env.SNAPSHOT_FILL_MAX, 8),
       spread: process.env.SNAPSHOT_FILL_SPREAD !== '0',
       tpMonths: num(process.env.SNAPSHOT_TP_MONTHS, 12),
@@ -104,7 +118,7 @@ if (!snap) {
 }
 const json = JSON.stringify(SnapshotSchema.parse(snap));
 // Defensa: la copia nunca debe contener una clave.
-for (const secret of [process.env.SERPAPI_KEY, process.env.TRAVELPAYOUTS_TOKEN]) {
+for (const secret of [process.env.SERPAPI_KEY, process.env.SERPAPI_KEY_2, process.env.TRAVELPAYOUTS_TOKEN]) {
   if (secret && secret.length > 6 && json.includes(secret)) {
     console.error('La copia contiene una clave: no se publica.');
     process.exit(1);
