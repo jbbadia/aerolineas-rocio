@@ -147,6 +147,23 @@ describe('Copia diaria: relleno de aerolíneas', () => {
     expect(Object.keys(snap.dirs['VLC-IBZ'].legs).sort()).toEqual(['2027-01-10', '2027-01-11', '2027-01-15']);
   });
 
+  it('si Google no devuelve vuelos de un día, lo reintenta una vez al final', async () => {
+    const { serp, calls } = fakeSerp({ cal });
+    let failed = false;
+    const orig = (serp as unknown as { legFlights: (...a: unknown[]) => Promise<{ list: unknown[] }> }).legFlights;
+    (serp as unknown as { legFlights: unknown }).legFlights = async (...a: unknown[]) => {
+      const r = await orig(...a);
+      if (a[2] === '2027-01-11' && !failed) {
+        failed = true;
+        return { ...r, list: [] };
+      }
+      return r;
+    };
+    const snap = await refreshSnapshot(null, { serp, tp: null }, { ...opts, monthlyMax: 200, fillMaxPerRun: 10, spread: false });
+    expect(calls.filter((c) => c.endsWith('2027-01-11'))).toHaveLength(2);
+    expect(snap.dirs['VLC-IBZ'].legs['2027-01-11']).toBeDefined();
+  });
+
   it('sin fillMaxPerRun no rellena nada', async () => {
     const { serp, calls } = fakeSerp({ cal });
     await refreshSnapshot(null, { serp, tp: null }, { ...opts, monthlyMax: 200 });
@@ -163,17 +180,20 @@ describe('Copia diaria: relleno de aerolíneas', () => {
     expect(fillBudget(o, 200, 196, 200, '2027-01-31')).toBe(0);
     // La cuenta se queda en 40: 46 al empezar − 4 gastadas − 40 = 2.
     expect(fillBudget(o, 104, 100, 46, '2027-01-31')).toBe(2);
+    // Relleno completo: sin reparto, hasta el tope mensual y el mínimo de la cuenta.
+    expect(fillBudget({ ...o, fillMaxPerRun: 150, spread: false }, 18, 14, 175, '2026-12-17')).toBe(131);
+    expect(fillBudget({ ...o, fillMaxPerRun: 150, spread: false }, 18, 14, 100, '2026-12-17')).toBe(56);
     // Sin saber el cupo de la cuenta, nada.
     expect(fillBudget(o, 4, 0, null, '2027-01-05')).toBe(0);
   });
 
-  it('los vuelos se guardan 21 días (aerolínea y horario); los precios, 7', () => {
+  it('los vuelos se guardan 35 días (aerolínea y horario); los precios, 7', () => {
     const s = emptySnap();
     s.dirs['VLC-IBZ'] = emptyDir();
     const list = [{ price: 10, flights: [{ departure_airport: { id: 'VLC', time: '2027-01-20 10:00' }, arrival_airport: { id: 'IBZ', time: '2027-01-20 11:00' } }] }];
     s.dirs['VLC-IBZ'].legs = {
-      '2027-01-20': { at: NOW - 15 * 86_400_000, list, url: null, insight: null },
-      '2027-01-21': { at: NOW - 22 * 86_400_000, list, url: null, insight: null },
+      '2027-01-20': { at: NOW - 30 * 86_400_000, list, url: null, insight: null },
+      '2027-01-21': { at: NOW - 36 * 86_400_000, list, url: null, insight: null },
     };
     const p = pruneSnapshot(s, '2027-01-05', NOW, { currency: 'EUR', routes: ['VLC-IBZ'] });
     expect(Object.keys(p.dirs['VLC-IBZ'].legs)).toEqual(['2027-01-20']);

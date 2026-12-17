@@ -318,7 +318,7 @@ export default function App() {
                         <p>
                           {returns.loading
                             ? 'Comprobando si hay vuelos guardados para estas fechas…'
-                            : 'Esta web no puede buscar vuelos al momento: solo guarda los de la combinación más barata (marcados con ✈). Para ver los vuelos de estas fechas, usa Google Flights o Ryanair aquí abajo.'}
+                            : 'Esta web no puede buscar vuelos al momento y de estas fechas aún no tiene vuelos guardados de los últimos 7 días (los días con ✈ sí los tienen; cada mañana se añaden más). Para verlos ahora, usa Google Flights o Ryanair aquí abajo.'}
                         </p>
                         {!returns.loading && savedReturn && (
                           <button

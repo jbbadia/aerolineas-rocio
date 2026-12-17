@@ -2,8 +2,10 @@ name: Web (GitHub Pages)
 
 # Publica la versión web estática en https://jbbadia.github.io/aerolineas-rocio/
 # - Cada mañana (y a mano desde Actions → Run workflow) renueva la copia de precios:
-#   2 calendarios + como mucho 2 búsquedas de vuelos (tope propio de 100 al mes y
-#   nunca si al cupo le quedarían menos de 40).
+#   2 calendarios + vuelos de la combinación más barata + relleno de los días sin
+#   aerolínea (tope propio de 200 al mes, repartido entre los días del mes, y nunca
+#   si al cupo le quedarían menos de 40). «Relleno completo» (a mano) busca de una
+#   vez todos los días que falten, con los mismos topes.
 # - Al publicar cambios de código reutiliza la copia ya publicada (podada) sin
 #   gastar cupo y SIN acceso a las claves.
 # - Antes de gastar nada se comprueban tipos y pruebas; si algo falla no se publica.
@@ -11,6 +13,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      relleno_completo:
+        description: 'Buscar de una vez los vuelos de todos los días que falten (gasta hasta ~120 búsquedas)'
+        type: boolean
+        default: false
   schedule:
     - cron: '17 5 * * *'
 
@@ -53,7 +60,8 @@ jobs:
           SNAPSHOT_ROUTES: VLC-IBZ
           SNAPSHOT_MIN_QUOTA: '40'
           SNAPSHOT_MONTHLY_MAX: '200'
-          SNAPSHOT_FILL_MAX: '8'
+          SNAPSHOT_FILL_MAX: ${{ inputs.relleno_completo && '150' || '8' }}
+          SNAPSHOT_FILL_SPREAD: ${{ inputs.relleno_completo && '0' || '1' }}
         run: npx tsx scripts/snapshot.ts --prev https://jbbadia.github.io/aerolineas-rocio/data/snapshot.json --refresh
 
       - name: Compilar web estática

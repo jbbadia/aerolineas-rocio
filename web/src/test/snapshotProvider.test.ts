@@ -53,7 +53,7 @@ describe('SnapshotProvider (versión web)', () => {
 
   it('sin vuelos concretos guardados para esas fechas, avisa en vez de mostrar nada', async () => {
     const q = { origin: 'VLC', destination: 'IBZ', departDate: '2027-01-10', returnDate: '2027-01-12', adults: 1, cabin: 'economy', currency: 'EUR' } as const;
-    await expect(new SnapshotProvider(snap(), { now: () => AT + 3_600_000 }).searchOffers(q as never)).rejects.toThrow(/solo hay vuelos concretos/);
+    await expect(new SnapshotProvider(snap(), { now: () => AT + 3_600_000 }).searchOffers(q as never)).rejects.toThrow(/aún no tiene vuelos guardados/);
   });
 });
 

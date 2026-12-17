@@ -18,6 +18,8 @@ export interface SnapshotOptions {
    * entre los días que quedan del mes para no pasar de monthlyMax. 0 = no rellenar.
    */
   fillMaxPerRun?: number;
+  /** false = relleno completo: no reparte el tope entre los días del mes (sigue respetando monthlyMax y minQuotaLeft). */
+  spread?: boolean;
   /** Meses que se piden a Aviasales (gratis, sin cupo). */
   tpMonths: number;
   /** Estancias que se consideran para elegir la combinación más barata. */
@@ -41,9 +43,9 @@ const KEEP_MS = 7 * 86_400_000;
  * cambian. Con más de 7 días ya no se enseñan sus precios, solo «qué vuelo era
  * el más barato al consultarlo» y cuándo.
  */
-const LEGS_KEEP_MS = 21 * 86_400_000;
+const LEGS_KEEP_MS = 35 * 86_400_000;
 /** Días con vuelos más antiguos que esto vuelven a la cola de relleno (después de los que no tienen nada). */
-const FILL_REFRESH_MS = 10 * 86_400_000;
+const FILL_REFRESH_MS = 14 * 86_400_000;
 /** Vuelos por día que se publican (los más baratos): bastan para la aerolínea y «Ver vuelos». */
 const LIST_MAX = 6;
 /** Búsquedas por ruta y actualización: 2 calendarios + como mucho 2 vuelos (ida y vuelta de la combinación más barata). */
@@ -61,7 +63,8 @@ export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps,
   const currency = o.currency ?? 'EUR';
   const today = todayISO(new Date(now()), o.timeZone ?? 'Europe/Madrid');
   const month = today.slice(0, 7);
-  const ctx = { signal: AbortSignal.timeout(10 * 60_000) };
+  // Un relleno completo son ~120 búsquedas seguidas: margen de sobra.
+  const ctx = { signal: AbortSignal.timeout(45 * 60_000) };
 
   const snap = pruneSnapshot(prev, today, now(), { currency, routes: o.routes });
   snap.generatedAt = new Date(now()).toISOString();
@@ -147,19 +150,33 @@ export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps,
       // Relleno: vuelos de los días que aún no los tienen, para saber la aerolínea de cada día.
       const fill = fillBudget(o, usage.used, usedAtStart, left, today);
       if (fill > 0) {
-        const queue = fillQueue(snap.dirs[`${a}-${b}`], snap.dirs[`${b}-${a}`], [a, b], today, now()).slice(0, fill);
-        log(`Relleno de aerolíneas: ${queue.length} días (presupuesto de hoy: ${fill})`);
-        for (const [from, to, date] of queue) {
-          const dir = snap.dirs[`${from}-${to}`];
-          try {
-            usage.used++;
-            const leg = await deps.serp!.legFlights(from, to, date, 'economy', currency, ctx);
-            if (leg.stale || !leg.list.length) throw new Error('Google no devolvió vuelos');
-            dir.legs[date] = { at: leg.at, list: slimList(leg.list), url: leg.url, insight: leg.insight ?? null };
-          } catch (err) {
-            log(`${from}-${to}: vuelos del ${date} no disponibles (${(err as Error).message})`);
+        const queue = fillQueue(snap.dirs[`${a}-${b}`], snap.dirs[`${b}-${a}`], [a, b], today, now());
+        // Google a veces no devuelve vuelos de un día: se reintenta UNA vez al final si sobra presupuesto.
+        const retry: typeof queue = [];
+        let spent = 0;
+        let got = 0;
+        for (const [round, list] of [
+          [1, queue],
+          [2, retry],
+        ] as const) {
+          for (const item of list) {
+            if (spent >= fill) break;
+            const [from, to, date] = item;
+            const dir = snap.dirs[`${from}-${to}`];
+            try {
+              spent++;
+              usage.used++;
+              const leg = await deps.serp!.legFlights(from, to, date, 'economy', currency, ctx);
+              if (leg.stale || !leg.list.length) throw new Error('Google no devolvió vuelos');
+              dir.legs[date] = { at: leg.at, list: slimList(leg.list), url: leg.url, insight: leg.insight ?? null };
+              got++;
+            } catch (err) {
+              if (round === 1) retry.push(item);
+              log(`${from}-${to}: vuelos del ${date} no disponibles${round === 2 ? ' (2.º intento)' : ''} (${(err as Error).message})`);
+            }
           }
         }
+        log(`Relleno de aerolíneas: ${got} días nuevos con ${spent} búsquedas (presupuesto: ${fill}; pendientes: ${queue.length})`);
       }
     }
 
@@ -261,8 +278,8 @@ export function fillBudget(o: SnapshotOptions, usedNow: number, usedAtStart: num
   const max = o.fillMaxPerRun ?? 0;
   if (max <= 0 || left == null) return 0;
   const daysLeft = daysInMonth(today.slice(0, 7)).filter((d) => d >= today).length;
-  const perRun = Math.floor(Math.max(0, o.monthlyMax - usedAtStart) / Math.max(1, daysLeft));
   const spentNow = usedNow - usedAtStart;
+  const perRun = o.spread === false ? Infinity : Math.floor(Math.max(0, o.monthlyMax - usedAtStart) / Math.max(1, daysLeft));
   const byMonth = Math.min(perRun - spentNow, o.monthlyMax - usedNow);
   const byAccount = left - spentNow - o.minQuotaLeft;
   return Math.max(0, Math.min(max, byMonth, byAccount));

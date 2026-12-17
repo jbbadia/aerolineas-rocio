@@ -107,7 +107,7 @@ export class SnapshotProvider implements FlightProvider {
     if (!this.freshLeg(out) || !this.freshLeg(back) || q.currency !== this.snap?.currency || this.tooOld()) {
       throw new ProviderError(
         this.id,
-        'En la web solo hay vuelos concretos de la combinación más barata (marcada con ✈). Para estas fechas usa Google Flights, Ryanair o Skyscanner.',
+        'La web aún no tiene vuelos guardados recientes de estas fechas (los días con ✈ sí). Para verlas ahora usa Google Flights, Ryanair o Skyscanner.',
       );
     }
     const fetchedAt = new Date(Math.min(out!.at, back!.at)).toISOString();
