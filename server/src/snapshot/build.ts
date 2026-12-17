@@ -46,6 +46,8 @@ const KEEP_MS = 7 * 86_400_000;
 const LEGS_KEEP_MS = 35 * 86_400_000;
 /** Días con vuelos más antiguos que esto vuelven a la cola de relleno (después de los que no tienen nada). */
 const FILL_REFRESH_MS = 14 * 86_400_000;
+/** Un día en que Google no devolvió vuelos no se reintenta hasta pasado esto (reintentar enseguida no sirve). */
+const MISS_WAIT_MS = 3 * 86_400_000;
 /** Vuelos por día que se publican (los más baratos): bastan para la aerolínea y «Ver vuelos». */
 const LIST_MAX = 6;
 /** Búsquedas por ruta y actualización: 2 calendarios + como mucho 2 vuelos (ida y vuelta de la combinación más barata). */
@@ -151,29 +153,23 @@ export async function refreshSnapshot(prev: Snapshot | null, deps: SnapshotDeps,
       const fill = fillBudget(o, usage.used, usedAtStart, left, today);
       if (fill > 0) {
         const queue = fillQueue(snap.dirs[`${a}-${b}`], snap.dirs[`${b}-${a}`], [a, b], today, now());
-        // Google a veces no devuelve vuelos de un día: se reintenta UNA vez al final si sobra presupuesto.
-        const retry: typeof queue = [];
         let spent = 0;
         let got = 0;
-        for (const [round, list] of [
-          [1, queue],
-          [2, retry],
-        ] as const) {
-          for (const item of list) {
-            if (spent >= fill) break;
-            const [from, to, date] = item;
-            const dir = snap.dirs[`${from}-${to}`];
-            try {
-              spent++;
-              usage.used++;
-              const leg = await deps.serp!.legFlights(from, to, date, 'economy', currency, ctx);
-              if (leg.stale || !leg.list.length) throw new Error('Google no devolvió vuelos');
-              dir.legs[date] = { at: leg.at, list: slimList(leg.list), url: leg.url, insight: leg.insight ?? null };
-              got++;
-            } catch (err) {
-              if (round === 1) retry.push(item);
-              log(`${from}-${to}: vuelos del ${date} no disponibles${round === 2 ? ' (2.º intento)' : ''} (${(err as Error).message})`);
-            }
+        for (const [from, to, date] of queue) {
+          if (spent >= fill) break;
+          const dir = snap.dirs[`${from}-${to}`];
+          try {
+            spent++;
+            usage.used++;
+            const leg = await deps.serp!.legFlights(from, to, date, 'economy', currency, ctx);
+            if (leg.stale || !leg.list.length) throw new Error('Google no devolvió vuelos');
+            dir.legs[date] = { at: leg.at, list: slimList(leg.list), url: leg.url, insight: leg.insight ?? null };
+            if (dir.miss) delete dir.miss[date];
+            got++;
+          } catch (err) {
+            // Reintentar enseguida no sirve (comprobado): se espera unos días.
+            (dir.miss ??= {})[date] = now();
+            log(`${from}-${to}: vuelos del ${date} no disponibles (${(err as Error).message})`);
           }
         }
         log(`Relleno de aerolíneas: ${got} días nuevos con ${spent} búsquedas (presupuesto: ${fill}; pendientes: ${queue.length})`);
@@ -250,6 +246,8 @@ function pruneDir(d: SnapshotDir, today: string, now: number): SnapshotDir {
   out.tp = now - (d.tpAt ?? 0) < KEEP_MS ? (d.tp ?? []).filter(([dep]) => dep > today) : [];
   out.tpAt = d.tpAt ?? 0;
   if (d.googleAt != null) out.googleAt = d.googleAt;
+  const miss = Object.entries(d.miss ?? {}).filter(([k, at]) => k > today && now - at < KEEP_MS);
+  if (miss.length) out.miss = Object.fromEntries(miss);
   return out;
 }
 
@@ -293,8 +291,10 @@ export function fillBudget(o: SnapshotOptions, usedNow: number, usedAtStart: num
 export function fillQueue(out: SnapshotDir | undefined, back: SnapshotDir | undefined, [a, b]: [string, string], today: string, now: number) {
   const pending = (dir: SnapshotDir | undefined, from: string, to: string) => {
     if (!dir) return [];
-    const days = Object.keys(dir.days).filter((d) => d > today);
-    const missing = days.filter((d) => !dir.legs[d]).sort();
+    const missAt = (d: string) => dir.miss?.[d];
+    const days = Object.keys(dir.days).filter((d) => d > today && !(now - (missAt(d) ?? -Infinity) < MISS_WAIT_MS));
+    // Primero los que nunca fallaron; los que fallaron hace días, después.
+    const missing = days.filter((d) => !dir.legs[d]).sort((x, y) => Number(missAt(x) != null) - Number(missAt(y) != null) || x.localeCompare(y));
     const old = days
       .filter((d) => dir.legs[d] && now - dir.legs[d].at > FILL_REFRESH_MS)
       .sort((x, y) => dir.legs[x].at - dir.legs[y].at || x.localeCompare(y));

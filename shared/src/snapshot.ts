@@ -56,6 +56,8 @@ export const SnapshotDirSchema = z.object({
   tpAt: Num,
   /** Última vez (ms) que el calendario de Google respondió de verdad para este sentido. */
   googleAt: Num.optional(),
+  /** Días en que la búsqueda de vuelos no devolvió nada: día → último intento (ms). Se esperan 3 días antes de reintentar. */
+  miss: z.record(Iso, Num).optional(),
 });
 
 export const SnapshotSchema = z.object({

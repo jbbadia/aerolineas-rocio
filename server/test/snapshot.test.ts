@@ -147,21 +147,23 @@ describe('Copia diaria: relleno de aerolíneas', () => {
     expect(Object.keys(snap.dirs['VLC-IBZ'].legs).sort()).toEqual(['2027-01-10', '2027-01-11', '2027-01-15']);
   });
 
-  it('si Google no devuelve vuelos de un día, lo reintenta una vez al final', async () => {
+  it('si Google no devuelve vuelos de un día, no lo reintenta hasta pasados 3 días', async () => {
     const { serp, calls } = fakeSerp({ cal });
-    let failed = false;
     const orig = (serp as unknown as { legFlights: (...a: unknown[]) => Promise<{ list: unknown[] }> }).legFlights;
     (serp as unknown as { legFlights: unknown }).legFlights = async (...a: unknown[]) => {
       const r = await orig(...a);
-      if (a[2] === '2027-01-11' && !failed) {
-        failed = true;
-        return { ...r, list: [] };
-      }
-      return r;
+      return a[2] === '2027-01-11' ? { ...r, list: [] } : r;
     };
-    const snap = await refreshSnapshot(null, { serp, tp: null }, { ...opts, monthlyMax: 200, fillMaxPerRun: 10, spread: false });
+    const o = { ...opts, monthlyMax: 200, fillMaxPerRun: 10, spread: false };
+    const first = await refreshSnapshot(null, { serp, tp: null }, o);
+    expect(calls.filter((c) => c.endsWith('2027-01-11'))).toHaveLength(1);
+    expect(first.dirs['VLC-IBZ'].miss?.['2027-01-11']).toBe(NOW);
+    // Al día siguiente no se gasta en él.
+    const next = await refreshSnapshot(first, { serp, tp: null }, { ...o, now: () => NOW + 86_400_000 });
+    expect(calls.filter((c) => c.endsWith('2027-01-11'))).toHaveLength(1);
+    // A los 3 días, sí.
+    await refreshSnapshot(next, { serp, tp: null }, { ...o, now: () => NOW + 3 * 86_400_000 + 1 });
     expect(calls.filter((c) => c.endsWith('2027-01-11'))).toHaveLength(2);
-    expect(snap.dirs['VLC-IBZ'].legs['2027-01-11']).toBeDefined();
   });
 
   it('sin fillMaxPerRun no rellena nada', async () => {
