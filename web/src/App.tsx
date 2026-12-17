@@ -508,7 +508,7 @@ function FlightNote({ hint }: { hint: FlightHint | null }) {
     <span className="flight-note">{flightLabel(hint)}</span>
   ) : (
     <span className="flight-note muted" title="Google solo dice la aerolínea al buscar los vuelos de ese día">
-      aerolínea: pulsa «Ver vuelos»
+      {STATIC_SITE ? 'aerolínea: este día aún no se ha consultado' : 'aerolínea: pulsa «Ver vuelos»'}
     </span>
   );
 }

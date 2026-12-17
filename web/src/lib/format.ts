@@ -65,5 +65,12 @@ export function relativeTime(iso: string): string {
 /** "Vueling VY3566 · 17:00" (solo lo que se sabe). */
 export function flightLabel(h: FlightHint | null | undefined): string | null {
   if (!h) return null;
-  return [h.flightNumber ? `${h.airline} ${h.flightNumber}` : h.airline, h.departTime].filter(Boolean).join(' · ');
+  const base = [h.flightNumber ? `${h.airline} ${h.flightNumber}` : h.airline, h.departTime].filter(Boolean).join(' · ');
+  if (!h.seenAt) return base;
+  const d = new Date(h.seenAt);
+  const when = Number.isNaN(d.getTime())
+    ? ''
+    : ` el ${new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', day: 'numeric', month: 'short' }).format(d)}`;
+  const price = h.seenPrice != null ? `, ${Math.round(h.seenPrice)} €` : '';
+  return `${base} (el más barato${when}${price})`;
 }

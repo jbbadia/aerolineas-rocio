@@ -99,3 +99,5 @@ Cuatro agentes (producto, datos, seguridad y arquitectura) revisaron https://jbb
 | Precio del último día de la ventana en «Cualquier día» | ⏸️ No hecho: poco valor |
 | Fecha «encontrado el» de Aviasales | ⏸️ No hecho: la API no la da; se usa la fecha de descarga |
 | Proteger la rama `main` | 👤 Lo tiene que hacer el usuario en GitHub |
+
+**Después (17 dic):** a petición del usuario, la copia dedica hasta 200 búsquedas al mes a ir rellenando los vuelos de todos los días, para mostrar la aerolínea de cada fecha. Ninguna fuente gratis lo da: Travelpayouts (`prices_for_dates` solo ida, `prices/calendar`, `prices/latest`) solo tiene 1-11 días sueltos por mes y sentido en VLC⇄IBZ.

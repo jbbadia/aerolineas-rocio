@@ -208,6 +208,13 @@ export interface FlightHint {
   flightNumber: string | null;
   /** Hora local de salida "HH:MM". */
   departTime: string | null;
+  /**
+   * Solo web pública: el precio de ese día ya no coincide con el de la búsqueda de
+   * vuelos guardada. Entonces este era el vuelo más barato AL CONSULTARLO
+   * (seenAt, ISO) y costaba seenPrice; puede que hoy lo sea otro.
+   */
+  seenAt?: string | null;
+  seenPrice?: number | null;
 }
 
 export interface ReturnOption {

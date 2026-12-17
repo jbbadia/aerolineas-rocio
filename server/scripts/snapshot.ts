@@ -14,7 +14,7 @@
  * la copia incluida en el repositorio.
  *
  * Variables opcionales: SNAPSHOT_ROUTES (VLC-IBZ), SNAPSHOT_MIN_QUOTA (40),
- * SNAPSHOT_MONTHLY_MAX (100), SNAPSHOT_TP_MONTHS (12).
+ * SNAPSHOT_MONTHLY_MAX (200), SNAPSHOT_FILL_MAX (8), SNAPSHOT_TP_MONTHS (12).
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -88,7 +88,8 @@ if (refresh) {
       routes,
       timeZone: cfg.timeZone,
       minQuotaLeft: num(process.env.SNAPSHOT_MIN_QUOTA, 40),
-      monthlyMax: num(process.env.SNAPSHOT_MONTHLY_MAX, 100),
+      monthlyMax: num(process.env.SNAPSHOT_MONTHLY_MAX, 200),
+      fillMaxPerRun: num(process.env.SNAPSHOT_FILL_MAX, 8),
       tpMonths: num(process.env.SNAPSHOT_TP_MONTHS, 12),
       log: (m) => console.log(m),
     },

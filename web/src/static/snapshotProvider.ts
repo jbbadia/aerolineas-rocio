@@ -2,7 +2,7 @@ import type { OffersQuery, RoundTripOffer } from '@rocio/shared';
 import { addDays } from '@rocio/shared';
 import { snapshotPricesAt, type Snapshot } from '@rocio/shared/snapshot';
 import { recentDrop } from '../../../server/src/lib/priceHistory.ts';
-import { flightHint, SerpApiProvider, withInsights } from '../../../server/src/providers/serpapi.ts';
+import { flightHint, SerpApiProvider, withInsights, type SerpItinerary } from '../../../server/src/providers/serpapi.ts';
 import type { DatePairQuote, DatePairRequest, FlightProvider } from '../../../server/src/providers/types.ts';
 import { ProviderError } from '../../../server/src/providers/types.ts';
 
@@ -72,9 +72,9 @@ export class SnapshotProvider implements FlightProvider {
             outboundPerPax: o,
             inboundPerPax: b[0],
             ...(was != null ? { wasPerPax: Math.round(was * 100) / 100 } : {}),
-            ...hint('outboundFlight', out.legs[d]?.list, o),
-            ...hint('inboundFlight', back.legs[r]?.list, b[0]),
-            hasFlights: Boolean(out.legs[d]?.list.length && back.legs[r]?.list.length),
+            ...hint('outboundFlight', out.legs[d], o, now),
+            ...hint('inboundFlight', back.legs[r], b[0], now),
+            hasFlights: this.freshLeg(out.legs[d]) && this.freshLeg(back.legs[r]),
             savedAt: new Date(Math.min(oAt, b[1])).toISOString(),
           });
         }
@@ -104,27 +104,43 @@ export class SnapshotProvider implements FlightProvider {
     }
     const out = this.snap?.dirs[`${q.origin}-${q.destination}`]?.legs[q.departDate];
     const back = this.snap?.dirs[`${q.destination}-${q.origin}`]?.legs[q.returnDate];
-    if (!out?.list.length || !back?.list.length || q.currency !== this.snap?.currency || this.tooOld()) {
+    if (!this.freshLeg(out) || !this.freshLeg(back) || q.currency !== this.snap?.currency || this.tooOld()) {
       throw new ProviderError(
         this.id,
         'En la web solo hay vuelos concretos de la combinación más barata (marcada con ✈). Para estas fechas usa Google Flights, Ryanair o Skyscanner.',
       );
     }
-    const fetchedAt = new Date(Math.min(out.at, back.at)).toISOString();
+    const fetchedAt = new Date(Math.min(out!.at, back!.at)).toISOString();
     const offers: RoundTripOffer[] = [];
-    for (const o of out.list) {
-      for (const r of back.list) {
-        const offer = withInsights(combiner.toOffer(o, r, q, out.url, back.url, fetchedAt), out.insight, back.insight, q.currency);
+    for (const o of out!.list) {
+      for (const r of back!.list) {
+        const offer = withInsights(combiner.toOffer(o, r, q, out!.url, back!.url, fetchedAt), out!.insight, back!.insight, q.currency);
         offers.push({ ...offer, provider: this.id, priceKind: 'cached' });
       }
     }
     return offers;
   }
+
+  /** Vuelos con precios que aún se pueden enseñar en «Ver vuelos» (como los del calendario: 7 días). */
+  private freshLeg(leg: { at: number; list: unknown[] } | undefined): boolean {
+    return Boolean(leg?.list.length && this.now() - leg.at <= MAX_PRICE_AGE_MS);
+  }
 }
 
-function hint(key: 'outboundFlight' | 'inboundFlight', list: Parameters<typeof flightHint>[0], price: number) {
-  const h = flightHint(list, price);
-  return h ? { [key]: h } : {};
+/**
+ * Aerolínea del precio de ese día. Si el vuelo más barato guardado cuesta lo mismo
+ * que el calendario (y es reciente), es ese. Si no, se dice cuál era el más barato
+ * al consultarlo, con la fecha y su precio de entonces (nunca se da por hecho).
+ */
+function hint(key: 'outboundFlight' | 'inboundFlight', leg: { at: number; list: unknown[] } | undefined, price: number, now: number) {
+  const list = leg?.list as SerpItinerary[] | undefined;
+  if (!leg || !list?.length) return {};
+  const fresh = now - leg.at <= MAX_PRICE_AGE_MS;
+  const exact = fresh ? flightHint(list, price) : undefined;
+  if (exact) return { [key]: exact };
+  const first = list[0];
+  const seen = typeof first.price === 'number' ? flightHint(list, first.price) : undefined;
+  return seen ? { [key]: { ...seen, seenAt: new Date(leg.at).toISOString(), seenPrice: first.price } } : {};
 }
 
 /** "16 dic, 22:28" en hora de España. Nunca lanza (una fecha inválida no tumba la web). */

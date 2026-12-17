@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cheapestPair, pruneSnapshot, refreshSnapshot } from '../src/snapshot/build.ts';
+import { cheapestPair, fillBudget, pruneSnapshot, refreshSnapshot } from '../src/snapshot/build.ts';
 import { emptyDir, parseSnapshot, snapshotPricesAt, type Snapshot } from '../src/snapshot/format.ts';
 import type { SerpApiProvider } from '../src/providers/serpapi.ts';
 
@@ -130,6 +130,53 @@ describe('Copia diaria de la web', () => {
     const out = { ...emptyDir(), days: { '2027-01-10': [20, NOW], '2027-01-11': [5, NOW] } } as ReturnType<typeof emptyDir>;
     const back = { ...emptyDir(), days: { '2027-01-12': [15, NOW], '2027-01-30': [1, NOW] } } as ReturnType<typeof emptyDir>;
     expect(cheapestPair(out, back, '2027-01-05', 1, 14)).toEqual({ depart: '2027-01-11', ret: '2027-01-12', out: 5, back: 15 });
+  });
+});
+
+describe('Copia diaria: relleno de aerolíneas', () => {
+  const cal = {
+    'VLC-IBZ': { '2027-01-10': 20, '2027-01-11': 40, '2027-01-15': 30, '2027-01-20': 25 },
+    'IBZ-VLC': { '2027-01-12': 15, '2027-01-13': 50, '2027-01-16': 22 },
+  };
+
+  it('rellena los días sin vuelos, alternando sentidos y empezando por los más próximos', async () => {
+    const { serp, calls } = fakeSerp({ cal });
+    const snap = await refreshSnapshot(null, { serp, tp: null }, { ...opts, monthlyMax: 200, fillMaxPerRun: 3 });
+    expect(calls.slice(4)).toEqual(['vuelos VLC-IBZ 2027-01-11', 'vuelos IBZ-VLC 2027-01-13', 'vuelos VLC-IBZ 2027-01-15']);
+    expect(snap.serp?.used).toBe(7);
+    expect(Object.keys(snap.dirs['VLC-IBZ'].legs).sort()).toEqual(['2027-01-10', '2027-01-11', '2027-01-15']);
+  });
+
+  it('sin fillMaxPerRun no rellena nada', async () => {
+    const { serp, calls } = fakeSerp({ cal });
+    await refreshSnapshot(null, { serp, tp: null }, { ...opts, monthlyMax: 200 });
+    expect(calls).toHaveLength(4);
+  });
+
+  it('reparte el tope mensual entre los días que quedan y nunca baja del mínimo de la cuenta', () => {
+    const o = { ...opts, monthlyMax: 200, fillMaxPerRun: 8 };
+    // 5 de enero: quedan 27 días → 200/27 = 7 por día; ya gastadas 4 hoy → 3 de relleno.
+    expect(fillBudget(o, 4, 0, 200, '2027-01-05')).toBe(3);
+    // A fin de mes con cupo sin gastar, el máximo por ejecución manda.
+    expect(fillBudget(o, 104, 100, 200, '2027-01-31')).toBe(8);
+    // Tope mensual alcanzado.
+    expect(fillBudget(o, 200, 196, 200, '2027-01-31')).toBe(0);
+    // La cuenta se queda en 40: 46 al empezar − 4 gastadas − 40 = 2.
+    expect(fillBudget(o, 104, 100, 46, '2027-01-31')).toBe(2);
+    // Sin saber el cupo de la cuenta, nada.
+    expect(fillBudget(o, 4, 0, null, '2027-01-05')).toBe(0);
+  });
+
+  it('los vuelos se guardan 21 días (aerolínea y horario); los precios, 7', () => {
+    const s = emptySnap();
+    s.dirs['VLC-IBZ'] = emptyDir();
+    const list = [{ price: 10, flights: [{ departure_airport: { id: 'VLC', time: '2027-01-20 10:00' }, arrival_airport: { id: 'IBZ', time: '2027-01-20 11:00' } }] }];
+    s.dirs['VLC-IBZ'].legs = {
+      '2027-01-20': { at: NOW - 15 * 86_400_000, list, url: null, insight: null },
+      '2027-01-21': { at: NOW - 22 * 86_400_000, list, url: null, insight: null },
+    };
+    const p = pruneSnapshot(s, '2027-01-05', NOW, { currency: 'EUR', routes: ['VLC-IBZ'] });
+    expect(Object.keys(p.dirs['VLC-IBZ'].legs)).toEqual(['2027-01-20']);
   });
 });
 

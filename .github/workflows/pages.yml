@@ -52,7 +52,8 @@ jobs:
           TRAVELPAYOUTS_MARKER: ${{ secrets.TRAVELPAYOUTS_MARKER }}
           SNAPSHOT_ROUTES: VLC-IBZ
           SNAPSHOT_MIN_QUOTA: '40'
-          SNAPSHOT_MONTHLY_MAX: '100'
+          SNAPSHOT_MONTHLY_MAX: '200'
+          SNAPSHOT_FILL_MAX: '8'
         run: npx tsx scripts/snapshot.ts --prev https://jbbadia.github.io/aerolineas-rocio/data/snapshot.json --refresh
 
       - name: Compilar web estática
