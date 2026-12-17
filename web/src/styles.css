@@ -1428,6 +1428,14 @@ code {
   background: var(--brand-soft);
   color: var(--text);
 }
+.no-flights p {
+  margin: 0;
+}
+.no-flights .btn {
+  margin-top: 8px;
+  width: 100%;
+  white-space: normal;
+}
 /* «¿Por qué no coincide con Ryanair?» */
 .why-different {
   margin: 0 0 10px;

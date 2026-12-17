@@ -61,7 +61,16 @@ export default function App() {
 
   const calendar = useAsync((s) => api.calendar(params, month, s), [paramsKey, month], validRoute);
   const returns = useAsync((s) => api.returns(params, depart!, s), [paramsKey, depart], validRoute && depart != null);
-  const offers = useAsync((s) => api.offers(params, depart!, ret!, s), [paramsKey, depart, ret], validRoute && showFlights && depart != null && ret != null);
+  // Solo datos de la consulta actual: nunca el precio de otra ida mientras carga la nueva.
+  const selectedReturn = returns.current?.options.find((o) => o.returnDate === ret) ?? null;
+  // La web pública no puede buscar vuelos al momento: solo enseña los guardados (✈).
+  // Si no consta que esta combinación los tenga (o aún no se sabe), no se piden.
+  const flightsAvailable = !STATIC_SITE || selectedReturn?.hasFlights === true;
+  const offers = useAsync(
+    (s) => api.offers(params, depart!, ret!, s),
+    [paramsKey, depart, ret],
+    validRoute && showFlights && flightsAvailable && depart != null && ret != null,
+  );
   const providers = useAsync<ProvidersResponse>((s) => api.providers(s), []);
   // Cuántas búsquedas gastaría "Ver vuelos" (esta consulta es gratis). Se recalcula tras buscar.
   const cost = useAsync(
@@ -113,8 +122,12 @@ export default function App() {
     setShowFlights(false);
   };
 
-  // Solo datos de la consulta actual: nunca el precio de otra ida mientras carga la nueva.
-  const selectedReturn = returns.current?.options.find((o) => o.returnDate === ret) ?? null;
+  // Con esta misma ida, la vuelta más barata que sí tiene vuelos guardados (solo web pública).
+  const savedReturn = STATIC_SITE
+    ? (returns.current?.options ?? [])
+        .filter((o) => o.hasFlights && o.price && o.returnDate !== ret)
+        .sort((a, b) => a.price!.amount - b.price!.amount)[0] ?? null
+    : null;
   const legFlights = summaryFlights(selectedReturn, showFlights ? offers.current : null);
   // Precio de la ida (igual para todas las vueltas cuando son dos billetes solo ida).
   const departPrice =
@@ -300,11 +313,26 @@ export default function App() {
                         <WhyDifferent />
                       </>
                     )}
-                    {STATIC_SITE && selectedReturn?.hasFlights === false ? (
-                      <p className="no-flights small" role="note">
-                        La web solo guarda vuelos concretos de la combinación más barata (días marcados con ✈). Para ver los vuelos de estas
-                        fechas, usa Google Flights o Ryanair aquí abajo.
-                      </p>
+                    {!flightsAvailable ? (
+                      <div className="no-flights small" role="note">
+                        <p>
+                          {returns.loading
+                            ? 'Comprobando si hay vuelos guardados para estas fechas…'
+                            : 'Esta web no puede buscar vuelos al momento: solo guarda los de la combinación más barata (marcados con ✈). Para ver los vuelos de estas fechas, usa Google Flights o Ryanair aquí abajo.'}
+                        </p>
+                        {!returns.loading && savedReturn && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            onClick={() => {
+                              setRet(savedReturn.returnDate);
+                              setShowFlights(false);
+                            }}
+                          >
+                            ✈ Ver la vuelta del {dateLong(savedReturn.returnDate)} ({money(savedReturn.price!)}), que sí tiene vuelos
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <>
                         <button type="button" className="btn btn-primary btn-lg" onClick={() => (showFlights ? offers.reload() : setShowFlights(true))}>
@@ -333,7 +361,7 @@ export default function App() {
           </div>
         </div>
 
-        {showFlights && depart && ret && <Results data={offers.current} loading={offers.loading} error={offers.error} onRetry={offers.reload} />}
+        {showFlights && flightsAvailable && depart && ret && <Results data={offers.current} loading={offers.loading} error={offers.error} onRetry={offers.reload} />}
       </main>
 
       <footer className="footer muted small">
